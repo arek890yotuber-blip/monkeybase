@@ -169,7 +169,7 @@ document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x030303);
 scene.fog = new THREE.Fog(0x030303, 4, 30);
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.03, 150);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.03, 32) // dalej i tak jest czarna mgła;
 const rig = new THREE.Group();
 scene.add(rig); rig.add(camera);
 const PS = 0.62; rig.scale.setScalar(PS); // mała małpa jak w Gilli
@@ -542,7 +542,7 @@ sign('VAULT — KEYCARD REQUIRED', 0, 3.8, -49.84, 0, 4, .5, '#ff3030');
 sign('WAREHOUSE', 0, 3.1, -29.84, Math.PI, 2, .4, '#e8c040');
 [['PRICES', '#ffffff'], ['SMALL GOLD — 150', '#ffd040'], ['MEDIUM GOLD — 298', '#ffd040'], ['LARGE GOLD — 536', '#ffd040'],
  ['SMALL DIAMOND — 287', '#70e8ff'], ['MEDIUM DIAMOND — 389', '#70e8ff'], ['LARGE DIAMOND — 1000', '#70e8ff']]
-  .forEach(([t, c], i) => sign(t, 3.6, 2.9 - i * .3, 5.84, Math.PI, 2.2, .28, c));
+  .forEach(([t, c], i) => sign(t, 3.6, 3.7 - i * .27, 5.84, Math.PI, 2.2, .25, c));
 sign('COMPUTER — CHANGE LOBBY', 3.5, 2.2, -5.83, 0, 2.2, .3, '#40ff70');
 sign('MINES ⛏️', 5.84, 3.4, 0, -Math.PI / 2, 2.4, .45, '#ffaa40');
 sign('SHOP', -5.84, 3.1, 0, Math.PI / 2, 2, .5, '#40ff70');
@@ -786,9 +786,29 @@ function sphereBox(c, r, col) {
   if (ax === 0) n.x = sg; else if (ax === 1) n.y = sg; else n.z = sg;
   return { normal: n, depth: pen[k] + r, col };
 }
+// siatka przestrzenna kolizji – sprawdzamy tylko pobliskie bryły zamiast wszystkich
+const GRID = new Map(), GCELL = 4, dynCols = [], _near = []; let gridBuilt = false, gStamp = 0;
+function buildGrid() {
+  gridBuilt = true;
+  for (const c of colliders) {
+    if (c.type === 'door' || c.plat || c.dyn) { dynCols.push(c); continue; }
+    for (let ix = Math.floor(c.min.x / GCELL); ix <= Math.floor(c.max.x / GCELL); ix++)
+      for (let iz = Math.floor(c.min.z / GCELL); iz <= Math.floor(c.max.z / GCELL); iz++) { const k = ix * 100003 + iz; let a = GRID.get(k); if (!a) GRID.set(k, a = []); a.push(c); }
+  }
+}
+function nearCols(p, r) {
+  if (!gridBuilt) buildGrid();
+  gStamp++; _near.length = 0;
+  for (const c of dynCols) _near.push(c);
+  for (let ix = Math.floor((p.x - r) / GCELL); ix <= Math.floor((p.x + r) / GCELL); ix++)
+    for (let iz = Math.floor((p.z - r) / GCELL); iz <= Math.floor((p.z + r) / GCELL); iz++) {
+      const a = GRID.get(ix * 100003 + iz); if (a) for (const c of a) if (c._st !== gStamp) { c._st = gStamp; _near.push(c); }
+    }
+  return _near;
+}
 function deepestHit(p, r) {
   let best = null;
-  for (const c of colliders) { if (!c.active) continue; const h = sphereBox(p, r, c); if (h && (!best || h.depth > best.depth)) best = h; }
+  for (const c of nearCols(p, r)) { if (!c.active) continue; const h = sphereBox(p, r, c); if (h && (!best || h.depth > best.depth)) best = h; }
   return best;
 }
 function segBox(a, b, mn, mx) {
@@ -1140,7 +1160,7 @@ class Monster {
     const nx = this.pos.x + this.dir.x * speed * dt, nz = this.pos.z + this.dir.z * speed * dt;
     if (this.allowed(nx, nz)) { this.pos.x = nx; this.pos.z = nz; }
     PM.set(this.pos.x, this.floorY + 1, this.pos.z);
-    for (const c of colliders) { if (!c.active) continue; const h = sphereBox(PM, .4, c); if (h) { PM.x += h.normal.x * h.depth; PM.z += h.normal.z * h.depth; } }
+    for (const c of nearCols(PM, .4)) { if (!c.active) continue; const h = sphereBox(PM, .4, c); if (h) { PM.x += h.normal.x * h.depth; PM.z += h.normal.z * h.depth; } }
     this.pos.x = PM.x; this.pos.z = PM.z;
     this.walkPh += speed * dt * 3;
     return false;
@@ -1353,6 +1373,7 @@ function updateVR(dt) {
       if (c.type === 'pillar') pressPillar(c);
       if (c.type === 'vote') pressVote(c);
       if (c.type === 'dummy' || c.type === 'dummyclear') pressDummy(c);
+      if (c.type === 'cosm') pressCos(c);
       if (c.type === 'ore' && h.speed > 2 && oreMsgT <= 0 && !(h.held && h.held.kind === 'pickaxe')) { oreMsgT = 2; setMsg(hasPickaxe ? 'Hit the ore with your PICKAXE!' : 'You need a PICKAXE (SHOP, 500 coins)'); }
       h.stuck = true; h.stuckCol = c; h.stuckNormal.copy(hit.normal);
       h.stuckPoint.copy(T1).addScaledVector(hit.normal, hit.depth);
@@ -1401,7 +1422,7 @@ function resolveBody(dt) {
   camera.getWorldPosition(HEAD);
   for (let pass = 0; pass < 2; pass++) for (const [off, r] of BODY_SPHERES) {
     T1.set(HEAD.x, HEAD.y + off, HEAD.z);
-    for (const c of colliders) {
+    for (const c of nearCols(T1, r)) {
       if (!c.active || c.type === 'button' || c.type === 'reader') continue;
       const h = sphereBox(T1, r, c); if (!h) continue;
       if (c.type === 'glass' && player.vel.length() > 4.5) { breakGlass(c); continue; }
@@ -1417,12 +1438,14 @@ function resolveBody(dt) {
 // ====================================================================
 //  PRZEDMIOTY – FIZYKA, RECYKLER, CZYTNIK
 // ====================================================================
+let itemsWake = false;
 function updateItems(dt) {
   for (const it of items) {
-    if (it.gone) continue;
+    if (it.gone) { it.sleep = 0; continue; }
     const m = it.mesh;
     if (it.heldBy) {
       const hb = it.heldBy;
+      it.sleep = 0;
       if (hb.isDesk) { m.position.copy(hb.pos); camera.getWorldQuaternion(m.quaternion); }
       else { Q1.copy(hb.gq); m.position.set(0, it.kind === 'backpack' ? -.15 : -.03, it.kind === 'pickaxe' ? .08 : it.kind === 'backpack' ? 0 : -.07).applyQuaternion(Q1).add(hb.virtual); m.quaternion.copy(Q1); }
       it.vel.set(0, 0, 0);
@@ -1449,11 +1472,14 @@ function updateItems(dt) {
       }
       continue;
     } else {
-      it.vel.y -= G * dt;
       const p = m.position;
+      if (itemsWake) it.sleep = 0;
+      const asleep = (it.sleep || 0) > .6 && it.vel.lengthSq() < 1e-4;
+      if (!asleep) {
+      it.vel.y -= G * dt;
       if (inPit(p) && p.y < WATER_Y) { it.vel.y += 7 * dt; it.vel.multiplyScalar(Math.exp(-3 * dt)); }
       p.addScaledVector(it.vel, dt);
-      for (const c of colliders) {
+      for (const c of nearCols(p, it.r)) {
         if (!c.active || c.type === 'button' || c.type === 'reader') continue;
         const h = sphereBox(p, it.r, c); if (!h) continue;
         if (c.type === 'glass' && it.vel.length() > 4) { breakGlass(c); continue; }
@@ -1464,6 +1490,10 @@ function updateItems(dt) {
           it.vel.addScaledVector(h.normal, -vn * 1.3);
           if (h.normal.y > .5) { const k = Math.exp(-8 * dt); it.vel.x *= k; it.vel.z *= k; }
         }
+      }
+      if (!it.lp) it.lp = p.clone();
+      const mv = p.distanceToSquared(it.lp); it.lp.copy(p);
+      it.sleep = mv < 4e-6 ? (it.sleep || 0) + dt : 0; if (it.sleep > .6) it.vel.set(0, 0, 0);
       }
       if (p.y < -30 || ((it.kind === 'pickaxe' || it.kind === 'backpack') && inPit(p) && p.y < -3)) { p.copy(it.home); it.vel.set(0, 0, 0); }
       if (it.kind === 'diamond') m.rotation.y += dt;
@@ -1484,7 +1514,7 @@ function updateItems(dt) {
 // ====================================================================
 let ambT = 3;
 function updateWorld(dt, t) {
-  buyCD -= dt; updateMines(dt); drawVend(); for (const c of colorBtns) c.cd -= dt; pillarCD -= dt;
+  buyCD -= dt; updateMines(dt); drawVend(); drawCosLabels(); for (const c of cosBtns) { c.cd -= dt; c.disp.rotation.y += dt; } for (const c of colorBtns) c.cd -= dt; pillarCD -= dt;
   ambT -= dt;
   if (ambT <= 0 && actx && mode === 'vr') { ambT = 1.5 + Math.random() * 4; camera.getWorldPosition(T1); const ap = new V3(T1.x + (Math.random() - .5) * 16, T1.y + 1 + Math.random() * 2, T1.z + (Math.random() - .5) * 16); if (Math.random() < .2) SFX.creak(ap); else SFX.drip(ap); }
   recLights.forEach((l, i) => l.material.color.setHex(Math.sin(t * 4 + i * Math.PI) > 0 ? 0xff3020 : 0x401008));
@@ -1496,7 +1526,7 @@ function updateWorld(dt, t) {
     if (pl.touched) { if (top > -1.3) dy = -.38 * dt; }
     else if (top < 0) dy = Math.min(.22 * dt, -top);
     if (dy) {
-      pl.col.mesh.position.y += dy; syncCol(pl.col);
+      pl.col.mesh.position.y += dy; syncCol(pl.col); itemsWake = true;
       for (const h of hands) if (h.stuck && h.stuckCol === pl.col) h.stuckPoint.y += dy;
     }
     pl.touched = false;
@@ -1547,6 +1577,7 @@ function ensurePeer(id) {
 }
 function setPeerInfo(p, d) {
   if (d && typeof d.color === 'number') { p.color = d.color; if (!p.av.monster) p.fur.color.setHex(d.color); }
+  if (d && (typeof d.hat === 'string' || typeof d.face === 'string')) setCosmetics(p.av, COSM[d.hat] ? d.hat : '', COSM[d.face] ? d.face : '');
   if (d && typeof d.name === 'string' && d.name !== p.name) {
     p.name = d.name.slice(0, 12); scene.remove(p.tag); const vis = p.tag.visible; p.tag = makeTag(p.name); p.tag.visible = vis; scene.add(p.tag);
   }
@@ -1908,6 +1939,95 @@ function pressColor(c) {
 }
 sign('NAME: type on COMPUTER + press NAME', 3.5, 2.0, -5.83, 0, 2.2, .16, '#ffd040');
 
+
+// ====================================================================
+//  KOSMETYKI – sklep z czapkami i okularami (zapis + multiplayer)
+// ====================================================================
+const COSM = {
+  cap: { name: 'CAP', price: 300, slot: 'hat' }, banana: { name: 'BANANA', price: 250, slot: 'hat' }, shades: { name: 'SHADES', price: 400, slot: 'face' },
+  tophat: { name: 'TOP HAT', price: 600, slot: 'hat' }, horns: { name: 'HORNS', price: 800, slot: 'hat' }, halo: { name: 'HALO', price: 1000, slot: 'hat' },
+  crown: { name: 'CROWN', price: 1500, slot: 'hat' },
+};
+const cosSave = (() => { try { const d = JSON.parse(localStorage.getItem('mbvr_cos') || '{}'); return { owned: Array.isArray(d.owned) ? d.owned.filter(k => COSM[k]) : [], hat: COSM[d.hat] ? d.hat : '', face: COSM[d.face] ? d.face : '' }; } catch (e) { return { owned: [], hat: '', face: '' }; } })();
+net.me.hat = cosSave.hat; net.me.face = cosSave.face;
+function saveCos() { try { localStorage.setItem('mbvr_cos', JSON.stringify(cosSave)); } catch (e) {} }
+const GOLDM = new THREE.MeshPhongMaterial({ color: 0xf0b020, specular: 0xffffff, shininess: 90, emissive: 0x302000 });
+function makeCosmetic(id) {
+  const g = new THREE.Group(), L = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, ...o });
+  if (id === 'cap') {
+    const d = new THREE.Mesh(new THREE.SphereGeometry(.126, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), L(0xd02020)); d.position.y = .02; g.add(d);
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(.1, .1, .012, 16, 1, false, Math.PI * .5, Math.PI), L(0xb01818)); b.position.set(0, .03, -.08); b.scale.set(1, 1, 1.1); g.add(b);
+    const bt = new THREE.Mesh(new THREE.SphereGeometry(.015, 8, 6), L(0xffffff)); bt.position.y = .145; g.add(bt);
+  } else if (id === 'tophat') {
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(.075, .08, .16, 18), L(0x111111)); t.position.y = .19; g.add(t);
+    const br = new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, .012, 20), L(0x111111)); br.position.y = .11; g.add(br);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(.081, .081, .03, 18), L(0xa01010)); band.position.y = .135; g.add(band);
+  } else if (id === 'crown') {
+    const r = new THREE.Mesh(new THREE.CylinderGeometry(.085, .08, .06, 18, 1, true), GOLDM); r.material.side = THREE.DoubleSide; r.position.y = .13; g.add(r);
+    for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2, sp = new THREE.Mesh(new THREE.ConeGeometry(.018, .05, 5), GOLDM); sp.position.set(Math.sin(a) * .082, .185, Math.cos(a) * .082); g.add(sp);
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(.012), new THREE.MeshBasicMaterial({ color: [0xff2040, 0x30a0ff, 0x30ff80][i % 3] })); gem.position.set(Math.sin(a) * .088, .13, Math.cos(a) * .088); g.add(gem); }
+  } else if (id === 'horns') {
+    for (const sx of [-1, 1]) { const h = new THREE.Mesh(new THREE.ConeGeometry(.03, .14, 8), L(0x3a0808, { emissive: 0x200000 })); h.position.set(sx * .075, .14, 0); h.rotation.z = -sx * .5; g.add(h); }
+  } else if (id === 'halo') {
+    const h = new THREE.Mesh(new THREE.TorusGeometry(.1, .012, 8, 28), new THREE.MeshBasicMaterial({ color: 0xfff080 })); h.rotation.x = Math.PI / 2; h.position.y = .21; g.add(h);
+  } else if (id === 'banana') {
+    const b = new THREE.Mesh(new THREE.TorusGeometry(.09, .028, 8, 16, Math.PI * .8), L(0xf5d020)); b.position.set(-.03, .1, 0); b.rotation.set(0, Math.PI / 2, .3); g.add(b);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(.015, 6, 5), L(0x4a3010)); tip.position.set(0, .2, .05); g.add(tip);
+  } else if (id === 'shades') {
+    const m = new THREE.MeshPhongMaterial({ color: 0x050505, specular: 0x8888ff, shininess: 120 });
+    for (const sx of [-1, 1]) { const l = new THREE.Mesh(new THREE.BoxGeometry(.05, .03, .01), m); l.position.set(sx * .042, .01, -.142); g.add(l); }
+    const br = new THREE.Mesh(new THREE.BoxGeometry(.14, .008, .008), m); br.position.set(0, .022, -.14); g.add(br);
+  }
+  return g;
+}
+function setCosmetics(av, hat, face) {
+  if (!av.cos) { av.cos = new THREE.Group(); av.head.add(av.cos); }
+  if (av.cosKey === hat + '|' + face) return; av.cosKey = hat + '|' + face;
+  while (av.cos.children.length) av.cos.remove(av.cos.children[0]);
+  if (COSM[hat]) av.cos.add(makeCosmetic(hat)); if (COSM[face]) av.cos.add(makeCosmetic(face));
+}
+function applyMyCos() {
+  net.me.hat = cosSave.hat; net.me.face = cosSave.face;
+  setCosmetics(myAv, cosSave.hat, cosSave.face); setCosmetics(mannequin, cosSave.hat, cosSave.face);
+  if (net.sendInfo) try { net.sendInfo(net.me); } catch (e) {}
+}
+// stoisko przy ścianie z recyklerem (prawa strona)
+const cosBtns = [];
+Object.keys(COSM).forEach((id, i) => {
+  const x = 2.0 + i * .5, z = 5.62;
+  const ped = box(x - .17, 0, z - .17, x + .17, .32, z + .17, new THREE.MeshLambertMaterial({ color: 0x2a2030 }), 'solid', 1);
+  const btn = box(x - .12, .32, z - .12, x + .12, .37, z + .12, new THREE.MeshLambertMaterial({ color: 0x9a40ff, emissive: 0x30104a }), 'cosm', 1);
+  btn.cos = id; btn.cd = 0; cosBtns.push(btn);
+  const disp = makeCosmetic(id); disp.scale.setScalar(1.6); disp.position.set(x, .32, z); scene.add(disp); btn.disp = disp;
+  const lab = document.createElement('canvas'); lab.width = 256; lab.height = 128; btn.lab = lab;
+  const t = new THREE.CanvasTexture(lab); t.colorSpace = THREE.SRGBColorSpace; btn.labTex = t;
+  const pl = new THREE.Mesh(new THREE.PlaneGeometry(.46, .23), new THREE.MeshBasicMaterial({ map: t, transparent: true, fog: false })); pl.position.set(x, .95, 5.84); pl.rotation.y = Math.PI; scene.add(pl);
+});
+sign('COSMETICS — TOUCH THE PURPLE BUTTON', 3.5, 1.35, 5.84, Math.PI, 3, .2, '#c080ff');
+let cosShown = '';
+function drawCosLabels() {
+  const key = coins + '|' + cosSave.owned.join(',') + '|' + cosSave.hat + cosSave.face; if (key === cosShown) return; cosShown = key;
+  for (const b of cosBtns) {
+    const it = COSM[b.cos], own = cosSave.owned.includes(b.cos), on = cosSave.hat === b.cos || cosSave.face === b.cos;
+    const g = b.lab.getContext('2d'); g.clearRect(0, 0, 256, 128); g.fillStyle = on ? 'rgba(20,90,30,.9)' : 'rgba(0,0,0,.8)'; g.fillRect(0, 0, 256, 128);
+    g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = 'bold 34px sans-serif'; g.fillText(it.name, 128, 50);
+    g.font = 'bold 30px sans-serif'; g.fillStyle = on ? '#60ff80' : own ? '#80c0ff' : coins >= it.price ? '#ffd040' : '#ff6060';
+    g.fillText(on ? 'WEARING' : own ? 'OWNED' : it.price + ' COINS', 128, 100); b.labTex.needsUpdate = true;
+  }
+}
+function pressCos(c) {
+  if (c.cd > 0) return; c.cd = .6;
+  const id = c.cos, it = COSM[id], p = center(c); SFX.button(p);
+  if (!cosSave.owned.includes(id)) {
+    if (coins < it.price) { setMsg(`❌ ${it.name} costs ${it.price} — you have ${coins}`); tone(160, .3, 'square', .12, null, p); return; }
+    coins -= it.price; cosSave.owned.push(id); SFX.coin(); setMsg(`🎩 BOUGHT ${it.name}! It's on your head.`, 3);
+  }
+  const cur = cosSave[it.slot];
+  cosSave[it.slot] = cur === id ? '' : id;
+  if (cur === id) setMsg(`${it.name} taken off`, 2); else if (cosSave.owned.includes(id)) setMsg(`🎩 Wearing ${it.name}`, 2);
+  saveCos(); applyMyCos(); cosShown = '';
+}
+applyMyCos();
 // ====================================================================
 //  BE THE MONSTER – kolumna, lobby, głosowanie, mapy, rundy
 // ====================================================================
@@ -1939,7 +2059,7 @@ function pressPillar(c) {
 }
 
 const MLOBBY = new V3(300, 0, 0);
-const MAPS = { FOREST: { c: new V3(300, 0, 100), col: '#50ff70' }, FACTORY: { c: new V3(300, 0, 200), col: '#ffb040' }, CAVES: { c: new V3(300, 0, 300), col: '#60a0ff' } };
+const MAPS = { FOREST: { c: new V3(300, 0, 100), col: '#50ff70' }, FACTORY: { c: new V3(300, 0, 200), col: '#ffb040' }, CAVES: { c: new V3(300, 0, 300), col: '#60a0ff' }, ROOFTOPS: { c: new V3(300, 0, 400), col: '#ff60d0' } };
 const MAP_NAMES = Object.keys(MAPS);
 const MM = { active: false, phase: 'lobby', t: 20, votes: {}, myVote: '', tally: {}, map: '', mon: '', rid: '', pl: [], iAmMonster: false, inRound: false, dead: false, deathT: 0,
   deadSet: new Set(), win: '', sendMM: null, sendVote: null, sendRip: null, hostT: 0, bots: [], cageT: 0, kills: 0, lastHostMsg: 0 };
@@ -1961,7 +2081,7 @@ const lobbyBoard = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.2), new THREE.M
 lobbyBoard.position.set(MLOBBY.x, 2.6, MLOBBY.z - 7.83); scene.add(lobbyBoard);
 const voteBtns = [];
 MAP_NAMES.forEach((name, i) => {
-  const x = MLOBBY.x - 4 + i * 4;
+  const x = MLOBBY.x - 5.4 + i * 3.6;
   const c = box(x - .7, 0, MLOBBY.z - 7.85, x + .7, .45, MLOBBY.z - 7.45, new THREE.MeshLambertMaterial({ color: new THREE.Color(MAPS[name].col), emissive: new THREE.Color(MAPS[name].col).multiplyScalar(.3) }), 'vote', 1);
   c.map = name; c.cd = 0; voteBtns.push(c);
   sign('VOTE ' + name, x, .9, MLOBBY.z - 7.84, 0, 1.6, .3, MAPS[name].col);
@@ -2025,13 +2145,40 @@ sign('MONSTER: GRAB A MONKEY, THEN PULL A PART OFF WITH YOUR OTHER HAND!', MLOBB
   box(c.x - 4, 0, c.z - 4, c.x + 4, 1.6, c.z - 2.5, M.rock); box(c.x - 15, 2.5, c.z + 2, c.x - 10, 2.8, c.z + 8, M.rock);
   bulb(0xff8a40, 9, 20, c.x - 9, 4.5, c.z - 8, .5); bulb(0x40c0ff, 9, 20, c.x + 9, 4.5, c.z + 8, .3);
 }
+// --- MAPA: DACHY (ROOFTOPS) ---
+{
+  const c = MAPS.ROOFTOPS.c;
+  const texWin = canvasTex(128, (g, s) => {
+    speckle(g, s, '#2a2c33', 500, .15);
+    for (let y = 8; y < s; y += 30) for (let x = 8; x < s; x += 30) { const lit = Math.random() < .45; g.fillStyle = lit ? `rgb(${230 + Math.random() * 25},${190 + Math.random() * 40},${90 + Math.random() * 60})` : '#0d0f14'; g.fillRect(x, y, 16, 18); }
+  });
+  const winMat = new THREE.MeshLambertMaterial({ map: texWin, emissiveMap: texWin, emissive: 0xffffff, emissiveIntensity: .55 });
+  const roofMat = new THREE.MeshLambertMaterial({ map: texFloor, color: 0x707070 });
+  const street = new THREE.MeshLambertMaterial({ map: texConcrete, color: 0x3a3a40 });
+  arena(c, 40, 10, street, new THREE.MeshLambertMaterial({ map: texWin, emissiveMap: texWin, emissive: 0xffffff, emissiveIntensity: .35 }), null);
+  seed = 53;
+  for (let gx = -2; gx <= 1; gx++) for (let gz = -2; gz <= 1; gz++) {
+    if (rnd() < .15) continue;
+    const w = 3 + rnd() * 2, d = 3 + rnd() * 2, h = 1.5 + rnd() * 4.5;
+    const x0 = c.x + gx * 8 + 1.5 + rnd() * 1.5, z0 = c.z + gz * 6.2 + .6;
+    box(x0, 0, z0, x0 + w, h, z0 + d, winMat, 'solid', 2);
+    box(x0 - .05, h, z0 - .05, x0 + w + .05, h + .15, z0 + d + .05, roofMat, 'solid', 1.5);
+    if (rnd() < .7) box(x0 + .4, h + .15, z0 + .4, x0 + 1.2, h + .75, z0 + 1.1, M.metal);
+    if (rnd() < .5) { const an = new THREE.Mesh(new THREE.CylinderGeometry(.03, .03, 1.6, 5), M.metal); an.position.set(x0 + w - .4, h + .95, z0 + d - .4); scene.add(an); bulb(0xff2020, 0, 0, x0 + w - .4, h + 1.8, z0 + d - .4); }
+    if (rnd() < .6) box(x0 + w, h * .5, z0 + d * .3, x0 + w + .9, h * .5 + .12, z0 + d * .7, M.metal);
+  }
+  box(c.x - 9, 3.2, c.z - 1.2, c.x + 9, 3.35, c.z - .8, M.hazard);
+  box(c.x - 1.2, 2.2, c.z - 10, c.x - .8, 2.35, c.z + 8, M.hazard);
+  for (const [dx, dz] of [[-14, 9], [13, -9], [0, 12]]) box(c.x + dx - .6, 0, c.z + dz - .6, c.x + dx + .6, 1.1, c.z + dz + .6, M.crate, 'solid', 1.1);
+  bulb(0xffe0a0, 0, 0, c.x - 12, 8, c.z); bulb(0xa0c0ff, 0, 0, c.x + 12, 8, c.z);
+}
 // klatki potwora (otwierają się po 6 s)
 const cages = {};
 for (const name of MAP_NAMES) {
   const c = MAPS[name].c, z = c.z - 16, cm = new THREE.MeshLambertMaterial({ color: 0xff3020, transparent: true, opacity: .35, depthWrite: false });
   cages[name] = [box(c.x - 1.6, 0, z - 1.6, c.x + 1.6, 3, z - 1.45, cm), box(c.x - 1.6, 0, z + 1.45, c.x + 1.6, 3, z + 1.6, cm),
     box(c.x - 1.6, 0, z - 1.45, c.x - 1.45, 3, z + 1.45, cm), box(c.x + 1.45, 0, z - 1.45, c.x + 1.6, 3, z + 1.45, cm)];
-  for (const k of cages[name]) { k.active = false; k.mesh.visible = false; }
+  for (const k of cages[name]) { k.active = false; k.mesh.visible = false; k.dyn = true; }
 }
 function setCage(name, on) { for (const k of cages[name] || []) { k.active = on; k.mesh.visible = on; } }
 
@@ -2256,7 +2403,7 @@ function updateBots(dt) {
       b.pos.addScaledVector(b.vel, dt);
       b.pos.x = Math.max(b.c.x - 18.5, Math.min(b.c.x + 18.5, b.pos.x)); b.pos.z = Math.max(b.c.z - 18.5, Math.min(b.c.z + 18.5, b.pos.z));
       _sp.set(b.pos.x, .3, b.pos.z);
-      for (const col of colliders) { if (!col.active) continue; const hh = sphereBox(_sp, .25, col); if (hh && hh.normal.y < .5) { b.pos.x += hh.normal.x * hh.depth; b.pos.z += hh.normal.z * hh.depth; _sp.set(b.pos.x, .3, b.pos.z); } }
+      for (const col of nearCols(_sp, .25)) { if (!col.active) continue; const hh = sphereBox(_sp, .25, col); if (hh && hh.normal.y < .5) { b.pos.x += hh.normal.x * hh.depth; b.pos.z += hh.normal.z * hh.depth; _sp.set(b.pos.x, .3, b.pos.z); } }
       b.ph += dt * (2 + b.vel.length() * 2.2);
     } else if (b.dead) b.deadT += dt; else b.ph += dt * .8;
     const held = b.carried || b.air;
@@ -2327,9 +2474,9 @@ function drawLobby(dt) {
   g.fillText(line, 384, 115);
   const tally = mmIsHost() ? mmTally() : MM.tally;
   MAP_NAMES.forEach((n, i) => {
-    const x = 128 + i * 256; g.fillStyle = MAPS[n].col; g.font = 'bold 36px sans-serif'; g.fillText(n, x, 200);
+    const x = 768 / MAP_NAMES.length * (i + .5); g.fillStyle = MAPS[n].col; g.font = 'bold 30px sans-serif'; g.fillText(n, x, 200);
     g.font = 'bold 60px sans-serif'; g.fillText(String(tally[n] || 0), x, 270);
-    if (MM.myVote === n) { g.strokeStyle = MAPS[n].col; g.lineWidth = 5; g.strokeRect(x - 110, 160, 220, 130); }
+    if (MM.myVote === n) { g.strokeStyle = MAPS[n].col; g.lineWidth = 5; g.strokeRect(x - 88, 160, 176, 130); }
   });
   g.fillStyle = '#bbb'; g.font = '24px sans-serif'; g.fillText(`${net.peers.size + 1} PLAYERS · ${net.name} · VOTE WITH THE BUTTONS BELOW`, 384, 345);
   lobbyTex.needsUpdate = true;
@@ -2442,6 +2589,34 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
 rig.position.set(0, -.1, 2);
 const clock = new THREE.Clock(); let time = 0;
 // wszystkie shadery kompilujemy od razu (podczas ładowania), żeby gra nie zamarzała przy wejściu w nowe miejsce
+function mergeStatic() {
+  const groups = new Map();
+  for (const c of colliders) {
+    const m = c.mesh;
+    if (c.type !== 'solid' || c.dyn || c.plat || !m.visible || m.parent !== scene || m.children.length || !m.geometry.index) continue;
+    const key = m.material.uuid + ':' + Math.floor(m.position.x / 40) + ':' + Math.floor(m.position.z / 40);
+    let g = groups.get(key); if (!g) groups.set(key, g = { mat: m.material, list: [] }); g.list.push(m);
+  }
+  let merged = 0;
+  for (const g of groups.values()) {
+    if (g.list.length < 2) continue;
+    let nv = 0, ni = 0; for (const m of g.list) { nv += m.geometry.attributes.position.count; ni += m.geometry.index.count; }
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(ni);
+    let vo = 0, io = 0;
+    for (const m of g.list) {
+      m.updateMatrixWorld(true); const gm = m.geometry.clone(); gm.applyMatrix4(m.matrixWorld);
+      pos.set(gm.attributes.position.array, vo * 3); nor.set(gm.attributes.normal.array, vo * 3); uv.set(gm.attributes.uv.array, vo * 2);
+      const ia = gm.index.array; for (let i = 0; i < ia.length; i++) idx[io + i] = ia[i] + vo;
+      vo += gm.attributes.position.count; io += ia.length; gm.dispose(); scene.remove(m); merged++;
+    }
+    const bg = new THREE.BufferGeometry();
+    bg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); bg.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); bg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    bg.setIndex(new THREE.BufferAttribute(idx, 1)); bg.computeBoundingSphere();
+    const mm = new THREE.Mesh(bg, g.mat); mm.matrixAutoUpdate = false; scene.add(mm);
+  }
+  return merged;
+}
+try { window.__merged = mergeStatic(); } catch (e) { console.warn('merge', e); }
 try { renderer.compile(scene, camera); } catch (e) { console.warn(e); }
 let loopErrT = 0;
 renderer.setAnimationLoop(() => {
@@ -2487,7 +2662,7 @@ function gameFrame() {
     micLevel = readMic(); micT -= dt;
     if (micLevel > .06 && micT <= 0) { micT = .3; makeNoise(BODYC, Math.min(24, Math.max(5, micLevel * 160))); }
   }
-  updateItems(dt);
+  updateItems(dt); itemsWake = false;
   updateWorld(dt, time);
   updateMM(dt);
   updateSelfAvatar(dt);
