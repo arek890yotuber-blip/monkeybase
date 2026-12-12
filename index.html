@@ -2404,7 +2404,17 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
 // ====================================================================
 rig.position.set(0, -.1, 2);
 const clock = new THREE.Clock(); let time = 0;
+// wszystkie shadery kompilujemy od razu (podczas ładowania), żeby gra nie zamarzała przy wejściu w nowe miejsce
+try { renderer.compile(scene, camera); } catch (e) { console.warn(e); }
+let loopErrT = 0;
 renderer.setAnimationLoop(() => {
+  try { gameFrame(); } catch (e) {
+    console.error(e); if (loopErrT <= 0) { loopErrT = 5; setMsg('⚠️ ERROR: ' + (e && e.message || e), 8); }
+    try { renderer.render(scene, camera); } catch (e2) {}
+  }
+  loopErrT -= 1 / 60;
+});
+function gameFrame() {
   const dt = Math.min(clock.getDelta(), 1 / 30); time += dt;
   if (mode === 'vr' && !window.__loaded && window.__loaderFrame) {
     window.__xrDrives = true; window.__loaderFrame(performance.now());
@@ -2447,7 +2457,7 @@ renderer.setAnimationLoop(() => {
   updateListener();
   updateUI(dt);
   renderer.render(scene, camera);
-});
+}
 </script>
 </body>
 </html>
