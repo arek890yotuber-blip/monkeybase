@@ -635,7 +635,7 @@ addItem('gold', 5, -5, -60); addItem('gold', 6, -5, -61); addItem('gold', -5, -5
 addItem('gold', 3, -5, -66); addItem('gold', -3, -5, -69); addItem('gold', 8, -5, -56);
 for (const [x, y, z] of [[22.5, 0, -5], [23, 0, 6], [27, 0, 10.8], [30, 0, -10.8], [35, 0, 0], [38.5, 0, 3], [28, 0, 2], [25.5, 2.5, -7.5]]) addOre('gold', x, y, z);
 for (const [x, y, z] of [[37.5, 4.3, -8], [35, 3.5, 7], [39, 0, -2], [31, 1.2, -3]]) addOre('diamond', x, y, z);
-let coins = 1000; const backpack = { owned: false, items: [], cap: 12, worn: false, it: null, dumpT: 0 }; let hasPickaxe = false;
+let coins = (() => { try { const v = localStorage.getItem('mbvr_coins'); return v !== null && isFinite(+v) && +v >= 0 ? Math.floor(+v) : 1000; } catch (e) { return 1000; } })(); let savedCoins = coins; const backpack = { owned: false, items: [], cap: 12, worn: false, it: null, dumpT: 0 }; let hasPickaxe = false;
 
 // ====================================================================
 //  DŹWIĘK (WebAudio – syntezowany)
@@ -836,11 +836,12 @@ let turnCD = 0, caughtT = 0, scareBy = null, msgText = '', msgT = 0;
 const wristCanvas = document.createElement('canvas'); wristCanvas.width = 320; wristCanvas.height = 200;
 const wristTex = new THREE.CanvasTexture(wristCanvas); wristTex.colorSpace = THREE.SRGBColorSpace;
 const wristPanel = new THREE.Mesh(new THREE.PlaneGeometry(.2, .125), new THREE.MeshBasicMaterial({ map: wristTex, transparent: true, fog: false }));
-wristPanel.position.set(0, .05, .1); wristPanel.rotation.x = -1.1;
+wristPanel.position.set(.05, 0, .085);
+wristPanel.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new V3(0, -1, 0), new V3(0, 0, -1), new V3(1, 0, 0))).multiply(new THREE.Quaternion().setFromAxisAngle(new V3(1, 0, 0), .6));
 
 const MON_CLAW = new THREE.MeshLambertMaterial({ color: 0xe8e0c8 });
 const myFur = new THREE.MeshLambertMaterial({ color: 0x2a63d8 });
-const HQL = new THREE.Quaternion().setFromEuler(new THREE.Euler(-.2, 0, .45)), HQR = new THREE.Quaternion().setFromEuler(new THREE.Euler(-.2, 0, -.45));
+const HQL = new THREE.Quaternion().setFromEuler(new THREE.Euler(-.15, 0, Math.PI / 2)), HQR = new THREE.Quaternion().setFromEuler(new THREE.Euler(-.15, 0, -Math.PI / 2)); // dłonie bokiem jak na kontrolerach
 function makeHandMesh(furMat) {
   const g = new THREE.Group(), fur = furMat || new THREE.MeshLambertMaterial({ color: 0x3b2a1e }), skin = new THREE.MeshLambertMaterial({ color: 0x3a2e28 });
   const palm = new THREE.Mesh(new THREE.SphereGeometry(.042, 12, 8), skin); palm.scale.set(1.05, .5, 1.2); g.add(palm);
@@ -1286,8 +1287,13 @@ function caught(by) {
   if (backpack.it) { const b = backpack.it; backpack.worn = false; if (b.heldBy) b.heldBy.held = null; b.heldBy = null; if (b.gone) { b.gone = false; scene.add(b.mesh); } b.mesh.position.copy(PACK_HOME); b.vel.set(0, 0, 0); }
   setMsg(by === shark ? '🦈 MAKO ATE YOU! Loot lost.' : '💀 CAUGHT! You lost everything you carried.', 4);
 }
+const spawnFix = { t: 0, y: 0 };
+function placeRig(x, z, floorY) {
+  rig.position.set(x, 0, z); spawnFix.t = 1.5; spawnFix.y = floorY;
+  rig.position.y = floorY + .45 - camera.position.y * rig.scale.y;
+}
 function respawn(atFlood) {
-  if (atFlood) rig.position.set(15, -.6, -40); else rig.position.set(SPAWN.x, -.6, SPAWN.z);
+  if (atFlood) placeRig(15, -40, 0); else placeRig(SPAWN.x, SPAWN.z, 0);
   player.vel.set(0, 0, 0); player.hist.length = 0; player.wasTouching = false;
   for (const h of hands) { h.stuck = false; h.fresh = true; }
 }
@@ -1400,7 +1406,7 @@ function resolveBody(dt) {
     }
   }
   if (mode === 'vr' && player.grounded && !hands.some(h => h.stuck)) { const k = Math.exp(-7 * dt); player.vel.x *= k; player.vel.z *= k; }
-  if (HEAD.y < -25) respawn(false);
+  if (HEAD.y < -25 || (MM.active && HEAD.y < -2)) safeRespawn();
 }
 
 // ====================================================================
@@ -2031,7 +2037,7 @@ for (const name of MAP_NAMES) {
 function setCage(name, on) { for (const k of cages[name] || []) { k.active = on; k.mesh.visible = on; } }
 
 function tp(x, z, y = 0) {
-  rig.position.set(x, y - .6, z); player.vel.set(0, 0, 0); player.hist.length = 0; player.wasTouching = false;
+  placeRig(x, z, y); player.vel.set(0, 0, 0); player.hist.length = 0; player.wasTouching = false;
   for (const h of hands) { h.stuck = false; h.fresh = true; }
 }
 function tpLobby() { tp(MLOBBY.x + (Math.random() - .5) * 4, MLOBBY.z + 3 + Math.random() * 2); }
@@ -2267,6 +2273,12 @@ function enterTest() {
   tp(TROOM.x, TROOM.z + 2.5); spawnDummy(); spawnDummy(); SFX.horn();
   setMsg('🧪 TEST THE MONSTER! Green button = new dummy. Grab + pull to rip!', 7);
 }
+function safeRespawn() {
+  if (!MM.active) return respawn(false);
+  if (MM.test) return tp(TROOM.x, TROOM.z + 2.5);
+  if (MM.inRound && MM.map && !MM.dead) { const c = MAPS[MM.map].c; return tp(c.x, c.z + (MM.iAmMonster ? -10 : 14)); }
+  tpLobby();
+}
 // --- tablica lobby ---
 let lobbyT = 0;
 function drawLobby(dt) {
@@ -2328,6 +2340,7 @@ function hudLines() {
 }
 function updateUI(dt) {
   msgT -= dt; uiT -= dt; if (uiT > 0) return; uiT = .15;
+  if (coins !== savedCoins) { savedCoins = coins; try { localStorage.setItem('mbvr_coins', String(coins)); } catch (e) {} }
   const lines = hudLines();
   if (mode === 'vr') {
     const g = wristCanvas.getContext('2d'); g.clearRect(0, 0, 320, 200);
@@ -2415,6 +2428,10 @@ renderer.setAnimationLoop(() => {
       flashMat.opacity = 0; scareBy = null;
     }
   } else {
+    if (spawnFix.t > 0) {
+      spawnFix.t -= dt; rig.position.y = spawnFix.y + .45 - camera.position.y * rig.scale.y;
+      player.vel.set(0, 0, 0); player.hist.length = 0; player.wasTouching = false; for (const h of hands) h.stuck = false;
+    }
     updateVR(dt);
     resolveBody(dt);
     camera.getWorldPosition(HEAD); bodyCenter(BODYC);
