@@ -869,7 +869,7 @@ const hands = [0, 1].map(i => {
   const ctrl = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i);
   rig.add(ctrl); rig.add(grip);
   const h = { i, ctrl, grip, curl: .2, handedness: '?', gamepad: null, connected: false, virtual: new V3(), prevVirtual: new V3(), prevRaw: new V3(),
-    vel: new V3(), speed: 0, stuck: false, stuckPoint: new V3(), stuckNormal: new V3(), stuckCol: null, held: null, mesh: makeHandMesh(myFur), fresh: true, gq: new THREE.Quaternion(), lostArm: false, rip: null };
+    vel: new V3(), speed: 0, stuck: false, stuckPoint: new V3(), stuckNormal: new V3(), stuckCol: null, held: null, mesh: makeHandMesh(myFur), fresh: true, gq: new THREE.Quaternion(), lostArm: false, rip: null, carry: null, carryT: 0 };
   scene.add(h.mesh); h.mesh.visible = false;
   ctrl.addEventListener('connected', e => {
     h.connected = true; h.fresh = true; h.handedness = e.data.handedness; h.gamepad = e.data.gamepad; h.mesh.visible = true;
@@ -878,7 +878,7 @@ const hands = [0, 1].map(i => {
   });
   ctrl.addEventListener('disconnected', () => { h.connected = false; h.mesh.visible = false; dropHeld(h); });
   ctrl.addEventListener('squeezestart', () => { if (!h.lostArm) tryGrab(h); });
-  ctrl.addEventListener('squeezeend', () => { h.rip = null; releaseHeld(h, 1.25); });
+  ctrl.addEventListener('squeezeend', () => { h.rip = null; dropCarry(h); releaseHeld(h, 1.25); });
   ctrl.addEventListener('selectstart', () => { if (h.handedness === 'right') flash.visible = !flash.visible; });
   return h;
 });
@@ -892,9 +892,14 @@ function nearBack(h) {
   T3.copy(h.virtual).sub(T1); return T3.length() < .45 && T3.dot(T2) < -.06 && T3.y > -.2;
 }
 function tryGrab(h) {
-  if (MM.active && MM.phase === 'round' && MM.iAmMonster && !MM.dead && !h.held) {
+  if (MM.active && MM.inRound && MM.iAmMonster && !MM.dead && !h.held && !h.carry) {
     const g = findVictimPart(h.virtual);
-    if (g) { h.rip = { v: g.v, part: g.part, start: h.virtual.clone() }; pulse(h, .9, 80); SFX.impact('flesh', h.virtual, 1); return; }
+    if (g) {
+      const other = hands.find(x => x !== h && x.carry && x.carry.v === g.v);
+      if (other) { const vic = victims().find(x => x.id === g.v); h.rip = { v: g.v, part: g.part, d0: vic ? partPos(vic, g.part, _sp).distanceTo(h.virtual) : 0 }; pulse(h, .9, 80); SFX.impact('flesh', h.virtual, 1); }
+      else { const ref = carryRef(g.v); if (ref) { h.carry = { v: g.v, off: ref.clone().sub(h.virtual) }; pulse(h, 1, 100); SFX.impact('flesh', h.virtual, 1.3); } }
+      return;
+    }
   }
   if (backpack.worn && !h.held && nearBack(h)) {
     const b = backpack.it; backpack.worn = false; b.gone = false; scene.add(b.mesh); b.heldBy = h; h.held = b;
@@ -1618,6 +1623,7 @@ function joinLobby(name, isPublic) {
   net.sendPose = sendPose; net.sendInfo = sendInfo;
   const [sMM, gMM] = room.makeAction('mm'), [sVote, gVote] = room.makeAction('vote'), [sRip, gRip] = room.makeAction('rip');
   MM.sendMM = sMM; MM.sendVote = sVote; MM.sendRip = sRip;
+  const [sCarry, gCarry] = room.makeAction('carry'); MM.sendCarry = sCarry; gCarry((d, id) => onCarried(d, id));
   gMM((d, id) => { if (MM.active && d && typeof d.ph === 'string') mmApply(d, id); });
   gVote((d, id) => { if (d && MAPS[d.m]) MM.votes[id] = d.m; });
   gRip((d, id) => { if (MM.active && d && typeof d.v === 'string' && ['head', 'l', 'r', 'half'].includes(d.p)) applyRip(d.v, d.p, null); });
@@ -1760,13 +1766,6 @@ function makeMonkey(fur, self = false) {
   const pecs = new THREE.Mesh(new THREE.SphereGeometry(.1, 14, 10), CREAM); pecs.position.set(0, 0, -.075); pecs.scale.set(1.05, 1.05, .5); torso.add(pecs);
   const lower = av.lower = new THREE.Group(); torso.add(lower);
   const hips = new THREE.Mesh(new THREE.SphereGeometry(.11, 14, 10), fur); hips.position.y = -.14; hips.scale.set(1.1, .85, .9); lower.add(hips);
-  for (const sx of [-1, 1]) {
-    const th = new THREE.Mesh(SEG, fur), sh = new THREE.Mesh(SEG, fur);
-    const hp = new V3(sx * .07, -.16, 0), kn = new V3(sx * .12, -.22, -.1), an = new V3(sx * .1, -.32, -.02);
-    seg(th, hp, kn, .045); seg(sh, kn, an, .038); lower.add(th, sh);
-    const knee = new THREE.Mesh(new THREE.SphereGeometry(.044, 8, 6), fur); knee.position.copy(kn); lower.add(knee);
-    const foot = new THREE.Mesh(new THREE.SphereGeometry(.05, 10, 8), SKIN_D); foot.position.set(sx * .1, -.34, -.07); foot.scale.set(.8, .45, 1.4); lower.add(foot);
-  }
   av.neckStump = stump(torso, 0, .14, 0, .055); av.waistStump = stump(torso, 0, -.1, 0, .1, .3);
   av.arms = [-1, 1].map(sx => {
     const up = new THREE.Mesh(SEG, fur), fo = new THREE.Mesh(SEG, fur);
@@ -1970,7 +1969,7 @@ MAP_NAMES.forEach((name, i) => {
 makePillar(MLOBBY.x, MLOBBY.z + 6.6, 'BACK TO BASE', '#40ff70', 'base', .5, 5);
 sign('MONSTER LOBBY', MLOBBY.x - 7.84, 3.2, MLOBBY.z, Math.PI / 2, 3, .5, '#ff3020');
 sign('ONE RANDOM PLAYER BECOMES THE MONSTER', MLOBBY.x + 7.84, 3.2, MLOBBY.z, -Math.PI / 2, 4, .3, '#ffffff');
-sign('MONSTER: SQUEEZE GRIP ON A HEAD / ARM / BODY AND PULL!', MLOBBY.x + 7.84, 2.7, MLOBBY.z, -Math.PI / 2, 4.5, .25, '#ff6040');
+sign('MONSTER: GRAB A MONKEY, THEN PULL A PART OFF WITH YOUR OTHER HAND!', MLOBBY.x + 7.84, 2.7, MLOBBY.z, -Math.PI / 2, 4.5, .25, '#ff6040');
 // --- MAPA: LAS ---
 {
   const c = MAPS.FOREST.c;
@@ -2106,7 +2105,7 @@ function beginRoundLocal() {
     setMonsterLook(myAv, true, net.me.color); for (const h of hands) for (const cl of h.mesh.userData.claws) cl.visible = true;
     tp(c.x, c.z - 16); setCage(MM.map, true); MM.cageT = 6;
     if (!net.peers.size) spawnBots(c);
-    setMsg('👹 YOU ARE THE MONSTER! Squeeze GRIP on a monkey\'s HEAD / ARM / BODY and PULL to rip it off!', 8);
+    setMsg('👹 YOU ARE THE MONSTER! Grab a monkey with one hand, rip parts off with the other!', 8);
   } else {
     tp(c.x + (Math.random() - .5) * 12, c.z + 14 + Math.random() * 2); MM.cageT = 6; setCage(MM.map, true);
     const mp = net.peers.get(MM.mon); setMsg(`🐒 RUN!!! ${mp ? mp.name : 'SOMEONE'} IS THE MONSTER!`, 6);
@@ -2126,7 +2125,7 @@ function lobbyLocal() {
   if (MM.map || MM.inRound) tpLobby(); MM.inRound = false;
 }
 function myDeath(part) {
-  if (MM.dead) return; MM.dead = true; MM.deathT = 3; MM.deadSet.add(selfId());
+  if (MM.dead) return; MM.dead = true; MM.deathT = 3; MM.deadSet.add(selfId()); MM.carry = null;
   flashMat.opacity = .9; SFX.scream();
   for (const h of hands) { dropHeld(h); h.stuck = false; }
   setMsg(part === 'head' ? '💀 YOUR HEAD WAS RIPPED OFF!' : '💀 YOU WERE TORN IN HALF!', 5);
@@ -2136,7 +2135,7 @@ function victims() {
   const v = [];
   if (!MM.inRound) return v;
   for (const p of net.peers.values()) if (p.id !== MM.mon && !MM.deadSet.has(p.id) && p.has) v.push({ id: p.id, av: p.av, lh: p.lh, rh: p.rh });
-  for (const b of MM.bots) if (!b.dead) v.push({ id: b.id, av: b.av, lh: b.lh, rh: b.rh });
+  for (const b of MM.bots) v.push({ id: b.id, av: b.av, lh: b.lh, rh: b.rh, bot: b });
   return v;
 }
 function partPos(vic, part, out) {
@@ -2148,7 +2147,7 @@ function partPos(vic, part, out) {
 function findVictimPart(p) {
   let best = null, bs = 1;
   for (const vic of victims()) for (const [part, r] of [['head', .22], ['l', .17], ['r', .17], ['torso', .26]]) {
-    if (vic.av.lost[part]) continue;
+    if (vic.av.lost[part === 'torso' ? 'half' : part]) continue;
     const d = partPos(vic, part, _sp).distanceTo(p) / r; if (d < bs) { bs = d; best = { v: vic.id, part }; }
   }
   return best;
@@ -2171,8 +2170,8 @@ function applyRip(v, part, hand) {
   }
   addGib(av, part, pos, hand); bleed(pos, 40, 2.4); SFX.rip(pos);
   if (part === 'head' || part === 'half') {
-    MM.deadSet.add(v); if (f.bot) f.bot.dead = true;
-    if (hand) MM.kills++;
+    const was = MM.deadSet.has(v); MM.deadSet.add(v); if (f.bot) f.bot.dead = true;
+    if (hand && !was) MM.kills++;
     if (f.me) myDeath(part);
   }
   if (f.me && (part === 'l' || part === 'r')) {
@@ -2184,20 +2183,49 @@ function applyRip(v, part, hand) {
 function doRip(v, part, hand) {
   if (MM.sendRip && !v.startsWith('bot')) try { MM.sendRip({ v, p: part }); } catch (e) {}
   applyRip(v, part, hand);
-  for (const h of hands) if (h.rip && h.rip.v === v) h.rip = null;
+}
+function carryRef(v) {
+  const b = MM.bots.find(x => x.id === v); if (b) return b.av.head.position;
+  const p = net.peers.get(v); return p ? p.hp : null;
+}
+function dropCarry(h) {
+  if (!h.carry) return; const v = h.carry.v; h.carry = null;
+  _cv.copy(h.vel); if (_cv.length() > 10) _cv.setLength(10);
+  const b = MM.bots.find(x => x.id === v);
+  if (b) { b.carried = false; b.air = true; b.vel.copy(_cv); return; }
+  if (MM.sendCarry) try { MM.sendCarry({ v, drop: 1, vel: [_cv.x, _cv.y, _cv.z].map(n => Math.round(n * 100) / 100) }, v); } catch (e) {}
+}
+const _cv = new V3();
+function onCarried(d, from) {
+  if (!d || d.v !== selfId() || !MM.active || !MM.inRound || MM.dead || MM.iAmMonster || from !== MM.mon) return;
+  if (d.drop) { MM.carry = null; if (Array.isArray(d.vel)) { player.vel.set(+d.vel[0] || 0, +d.vel[1] || 0, +d.vel[2] || 0); if (player.vel.length() > 10) player.vel.setLength(10); } return; }
+  if (!Array.isArray(d.p) || d.p.some(n => !isFinite(n))) return;
+  if (!MM.carry) { setMsg('😱 THE MONSTER GRABBED YOU! Your arms and head are in danger!', 3); SFX.scream(); }
+  MM.carry = { t: performance.now(), p: new V3(d.p[0], d.p[1], d.p[2]) };
+}
+function applyCarried() {
+  if (!MM.carry) return;
+  if (performance.now() - MM.carry.t > 400 || MM.dead || !MM.inRound) { MM.carry = null; return; }
+  camera.getWorldPosition(_cv); rig.position.add(_cv.sub(MM.carry.p).negate());
+  player.vel.set(0, 0, 0); player.hist.length = 0; player.wasTouching = false; for (const h of hands) h.stuck = false;
 }
 function updateRips() {
-  if (!MM.iAmMonster || !MM.inRound || MM.dead) { for (const h of hands) h.rip = null; return; }
-  const list = victims();
+  for (const b of MM.bots) b.carried = false;
+  if (!MM.iAmMonster || !MM.inRound || MM.dead) { for (const h of hands) { h.rip = null; if (h.carry) dropCarry(h); } return; }
+  const list = victims(), now = performance.now();
   for (const h of hands) {
+    if (h.carry) {
+      const v = h.carry.v, b = MM.bots.find(x => x.id === v);
+      _cv.copy(h.virtual).add(h.carry.off);
+      if (b) { b.carried = true; b.air = false; b.pos.set(_cv.x, _cv.y - .45, _cv.z); b.vel.set(0, 0, 0); }
+      else if (!net.peers.has(v) || MM.deadSet.has(v)) { dropCarry(h); }
+      else if (now - h.carryT > 50) { h.carryT = now; if (MM.sendCarry) try { MM.sendCarry({ v, p: [_cv.x, _cv.y, _cv.z].map(n => Math.round(n * 1000) / 1000) }, v); } catch (e) {} }
+    }
     if (!h.rip) continue;
     const vic = list.find(x => x.id === h.rip.v); if (!vic) { h.rip = null; continue; }
     const pp = partPos(vic, h.rip.part, _sp), d = pp.distanceTo(h.virtual);
-    if (Math.random() < .3) pulse(h, Math.min(1, d * 2), 20);
-    if (h.rip.part === 'torso') {
-      const o = hands.find(x => x !== h && x.rip && x.rip.v === h.rip.v && x.rip.part === 'torso');
-      if ((o && o.virtual.distanceTo(h.virtual) > .62) || d > .8) { doRip(h.rip.v, 'half', h); return; }
-    } else if (d > .42) { doRip(h.rip.v, h.rip.part, h); return; }
+    if (Math.random() < .3) pulse(h, Math.min(1, (d - h.rip.d0) * 4 + .2), 20);
+    if (d > h.rip.d0 + (h.rip.part === 'torso' ? .3 : .22)) { const v = h.rip.v, part = h.rip.part === 'torso' ? 'half' : h.rip.part; h.rip = null; doRip(v, part, h); }
   }
 }
 // --- boty (gdy grasz sam) ---
@@ -2214,7 +2242,14 @@ function updateBots(dt) {
   if (!MM.bots.length) return;
   camera.getWorldPosition(_sa);
   for (const b of MM.bots) {
-    if (!b.dead && !b.dummy) {
+    const lim = b.dummy ? 6.3 : 18.5;
+    if (b.carried) b.ph += dt * 7;
+    else if (b.air) {
+      b.vel.y -= G * dt; b.pos.addScaledVector(b.vel, dt);
+      b.pos.x = Math.max(b.c.x - lim, Math.min(b.c.x + lim, b.pos.x)); b.pos.z = Math.max(b.c.z - lim, Math.min(b.c.z + lim, b.pos.z));
+      if (b.pos.y <= 0) { b.pos.y = 0; b.air = false; const sp = -b.vel.y; b.vel.set(0, 0, 0); SFX.impact('flesh', b.av.torso.position, Math.min(1.5, .4 + sp * .2)); bleed(b.av.torso.position, 6, 1); }
+    }
+    else if (!b.dead && !b.dummy) {
       _sb.set(b.pos.x - _sa.x, 0, b.pos.z - _sa.z); const d = _sb.length();
       if (d < 10 && MM.cageT <= 0) _sb.normalize().multiplyScalar(3.0); else _sb.set(Math.sin(b.ph * .25 + b.pos.x), 0, Math.cos(b.ph * .3)).multiplyScalar(1.1);
       b.vel.x += (_sb.x - b.vel.x) * Math.min(1, dt * 2.5); b.vel.z += (_sb.z - b.vel.z) * Math.min(1, dt * 2.5);
@@ -2224,13 +2259,15 @@ function updateBots(dt) {
       for (const col of colliders) { if (!col.active) continue; const hh = sphereBox(_sp, .25, col); if (hh && hh.normal.y < .5) { b.pos.x += hh.normal.x * hh.depth; b.pos.z += hh.normal.z * hh.depth; _sp.set(b.pos.x, .3, b.pos.z); } }
       b.ph += dt * (2 + b.vel.length() * 2.2);
     } else if (b.dead) b.deadT += dt; else b.ph += dt * .8;
-    const hop = b.dead ? 0 : Math.abs(Math.sin(b.ph)) * .1, yaw = Math.atan2(-b.vel.x, -b.vel.z);
-    const hy = b.dead ? Math.max(.12, .45 - b.deadT) : .45 + hop;
-    _sh.set(b.pos.x, hy, b.pos.z); _bq.setFromEuler(_be.set(b.dead ? -.6 : 0, yaw, 0));
+    const held = b.carried || b.air;
+    if (!held && Math.hypot(b.vel.x, b.vel.z) > .1) b.yaw = Math.atan2(-b.vel.x, -b.vel.z); else if (b.yaw === undefined) b.yaw = Math.atan2(-b.vel.x, -b.vel.z);
+    const yaw = b.yaw, hop = b.dead || held ? 0 : Math.abs(Math.sin(b.ph)) * .1;
+    const hy = held ? .45 : b.dead ? Math.max(.12, .45 - b.deadT) : .45 + hop;
+    _sh.set(b.pos.x, b.pos.y + hy, b.pos.z); _bq.setFromEuler(_be.set(b.dead && !held ? -.6 : held ? Math.sin(b.ph) * .2 : 0, yaw, 0));
     const cy = Math.cos(yaw), sy = Math.sin(yaw), sw = b.dead ? 0 : Math.sin(b.ph) * .2;
     for (const [hm, sx, ph] of [[b.lh, -1, sw], [b.rh, 1, -sw]]) {
-      const lx = sx * .2, lz = -.12 + ph;
-      hm.position.set(b.pos.x + lx * cy + lz * sy, .06 + Math.max(0, ph) * .15, b.pos.z - lx * sy + lz * cy);
+      const lx = sx * (held ? .17 : .2), lz = held ? Math.sin(b.ph * 1.3 + sx) * .08 : -.12 + ph;
+      hm.position.set(b.pos.x + lx * cy + lz * sy, b.pos.y + (held ? .02 + Math.cos(b.ph + sx) * .06 : .06 + Math.max(0, ph) * .15), b.pos.z - lx * sy + lz * cy);
       hm.quaternion.setFromEuler(_be.set(-.3, yaw, 0)); hm.visible = !(sx < 0 ? b.av.lost.l : b.av.lost.r);
     }
     updateMonkey(b.av, _sh, _bq, b.av.lost.l ? null : wristOf(b.lh, _w1), b.av.lost.r ? null : wristOf(b.rh, _w2), dt);
@@ -2244,7 +2281,7 @@ const TROOM = new V3(300, 0, -100);
 arena(TROOM, 14, 5, M.floor, new THREE.MeshLambertMaterial({ map: texConcrete, color: 0x886644 }), M.ceil);
 bulb(0xffa020, 0, 0, TROOM.x, 4.4, TROOM.z);
 sign('TEST THE MONSTER', TROOM.x, 3.4, TROOM.z - 6.84, 0, 4, .6, '#ffa020');
-sign('GRAB A HEAD / ARM / BODY + PULL TO RIP IT OFF', TROOM.x, 2.7, TROOM.z - 6.84, 0, 4.4, .25, '#ffffff');
+sign('GRAB A DUMMY (IT STAYS IN YOUR HAND), RIP PARTS WITH THE OTHER HAND', TROOM.x, 2.7, TROOM.z - 6.84, 0, 4.4, .25, '#ffffff');
 const dumBtn = box(TROOM.x - 2.6, .2, TROOM.z - 6.85, TROOM.x - 1.4, .6, TROOM.z - 6.55, new THREE.MeshLambertMaterial({ color: 0x20d050, emissive: 0x0a4018 }), 'dummy', 1); dumBtn.cd = 0;
 const dumClr = box(TROOM.x + 1.4, .2, TROOM.z - 6.85, TROOM.x + 2.6, .6, TROOM.z - 6.55, new THREE.MeshLambertMaterial({ color: 0xd02020, emissive: 0x400808 }), 'dummyclear', 1); dumClr.cd = 0;
 sign('SPAWN DUMMY', TROOM.x - 2, 1.0, TROOM.z - 6.84, 0, 1.6, .3, '#40ff70');
@@ -2271,7 +2308,7 @@ function enterTest() {
   clearBots(); clearGore();
   setMonsterLook(myAv, true, net.me.color); for (const h of hands) for (const cl of h.mesh.userData.claws) cl.visible = true;
   tp(TROOM.x, TROOM.z + 2.5); spawnDummy(); spawnDummy(); SFX.horn();
-  setMsg('🧪 TEST THE MONSTER! Green button = new dummy. Grab + pull to rip!', 7);
+  setMsg('🧪 TEST THE MONSTER! Grab a dummy with one hand, rip its head/arms/body with the other!', 7);
 }
 function safeRespawn() {
   if (!MM.active) return respawn(false);
@@ -2444,6 +2481,7 @@ function gameFrame() {
     }
     updateVR(dt);
     resolveBody(dt);
+    applyCarried();
     camera.getWorldPosition(HEAD); bodyCenter(BODYC);
     if (!MM.active) { for (const m of monsters) m.update(dt, BODYC, HEAD); updateShark(dt, BODYC); }
     micLevel = readMic(); micT -= dt;
