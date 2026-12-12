@@ -1341,6 +1341,7 @@ function updateVR(dt) {
       if (c.type === 'color') pressColor(c);
       if (c.type === 'pillar') pressPillar(c);
       if (c.type === 'vote') pressVote(c);
+      if (c.type === 'dummy' || c.type === 'dummyclear') pressDummy(c);
       if (c.type === 'ore' && h.speed > 2 && oreMsgT <= 0 && !(h.held && h.held.kind === 'pickaxe')) { oreMsgT = 2; setMsg(hasPickaxe ? 'Hit the ore with your PICKAXE!' : 'You need a PICKAXE (SHOP, 500 coins)'); }
       h.stuck = true; h.stuckCol = c; h.stuckNormal.copy(hit.normal);
       h.stuckPoint.copy(T1).addScaledVector(hit.normal, hit.depth);
@@ -1926,9 +1927,10 @@ function makePillar(x, z, text, col, to, r = .55, h = 4) {
   return m;
 }
 const basePillar = makePillar(-4.35, 4.65, 'BE THE MONSTER', '#ff2a10', 'monster');
+const testPillar = makePillar(5.1, -3.4, 'TEST THE MONSTER', '#ffa020', 'test', .45);
 function pressPillar(c) {
   if (pillarCD > 0) return; pillarCD = 3;
-  if (c.to === 'monster') enterMM(); else leaveMM(true);
+  if (c.to === 'monster') enterMM(); else if (c.to === 'test') enterTest(); else leaveMM(true);
 }
 
 const MLOBBY = new V3(300, 0, 0);
@@ -2036,15 +2038,16 @@ function tpLobby() { tp(MLOBBY.x + (Math.random() - .5) * 4, MLOBBY.z + 3 + Math
 function enterMM() {
   if (MM.active) return;
   for (const h of hands) dropHeld(h);
-  Object.assign(MM, { active: true, phase: 'lobby', t: 20, votes: {}, myVote: '', tally: {}, map: '', mon: '', rid: '', pl: [], iAmMonster: false, inRound: false, dead: false, deadSet: new Set(), win: '', kills: 0 });
+  Object.assign(MM, { test: false, active: true, phase: 'lobby', t: 20, votes: {}, myVote: '', tally: {}, map: '', mon: '', rid: '', pl: [], iAmMonster: false, inRound: false, dead: false, deadSet: new Set(), win: '', kills: 0 });
   tpLobby(); joinLobby('MONSTER-1', true); SFX.horn();
   setMsg('👹 MONSTER LOBBY! Vote for a map. A random player becomes the MONSTER.', 6);
 }
 function leaveMM(toBase) {
   if (!MM.active) return;
+  const wasTest = MM.test; MM.test = false;
   MM.active = false; MM.inRound = false; clearBots(); clearGore(); restoreMe();
   for (const n of MAP_NAMES) setCage(n, false);
-  if (toBase) { respawn(false); joinLobby('PUBLIC-1', true); setMsg('🏠 BACK IN MONKEY BASE', 3); }
+  if (toBase) { respawn(false); if (!wasTest) joinLobby('PUBLIC-1', true); setMsg('🏠 BACK IN MONKEY BASE', 3); }
 }
 function restoreMe() {
   setMonsterLook(myAv, false, net.me.color); MM.iAmMonster = false; MM.dead = false; resetLost(myAv);
@@ -2205,7 +2208,7 @@ function updateBots(dt) {
   if (!MM.bots.length) return;
   camera.getWorldPosition(_sa);
   for (const b of MM.bots) {
-    if (!b.dead) {
+    if (!b.dead && !b.dummy) {
       _sb.set(b.pos.x - _sa.x, 0, b.pos.z - _sa.z); const d = _sb.length();
       if (d < 10 && MM.cageT <= 0) _sb.normalize().multiplyScalar(3.0); else _sb.set(Math.sin(b.ph * .25 + b.pos.x), 0, Math.cos(b.ph * .3)).multiplyScalar(1.1);
       b.vel.x += (_sb.x - b.vel.x) * Math.min(1, dt * 2.5); b.vel.z += (_sb.z - b.vel.z) * Math.min(1, dt * 2.5);
@@ -2214,7 +2217,7 @@ function updateBots(dt) {
       _sp.set(b.pos.x, .3, b.pos.z);
       for (const col of colliders) { if (!col.active) continue; const hh = sphereBox(_sp, .25, col); if (hh && hh.normal.y < .5) { b.pos.x += hh.normal.x * hh.depth; b.pos.z += hh.normal.z * hh.depth; _sp.set(b.pos.x, .3, b.pos.z); } }
       b.ph += dt * (2 + b.vel.length() * 2.2);
-    } else b.deadT += dt;
+    } else if (b.dead) b.deadT += dt; else b.ph += dt * .8;
     const hop = b.dead ? 0 : Math.abs(Math.sin(b.ph)) * .1, yaw = Math.atan2(-b.vel.x, -b.vel.z);
     const hy = b.dead ? Math.max(.12, .45 - b.deadT) : .45 + hop;
     _sh.set(b.pos.x, hy, b.pos.z); _bq.setFromEuler(_be.set(b.dead ? -.6 : 0, yaw, 0));
@@ -2226,6 +2229,43 @@ function updateBots(dt) {
     }
     updateMonkey(b.av, _sh, _bq, b.av.lost.l ? null : wristOf(b.lh, _w1), b.av.lost.r ? null : wristOf(b.rh, _w2), dt);
   }
+}
+
+// ====================================================================
+//  TEST THE MONSTER – pokój treningowy z małpami dummy
+// ====================================================================
+const TROOM = new V3(300, 0, -100);
+arena(TROOM, 14, 5, M.floor, new THREE.MeshLambertMaterial({ map: texConcrete, color: 0x886644 }), M.ceil);
+bulb(0xffa020, 0, 0, TROOM.x, 4.4, TROOM.z);
+sign('TEST THE MONSTER', TROOM.x, 3.4, TROOM.z - 6.84, 0, 4, .6, '#ffa020');
+sign('GRAB A HEAD / ARM / BODY + PULL TO RIP IT OFF', TROOM.x, 2.7, TROOM.z - 6.84, 0, 4.4, .25, '#ffffff');
+const dumBtn = box(TROOM.x - 2.6, .2, TROOM.z - 6.85, TROOM.x - 1.4, .6, TROOM.z - 6.55, new THREE.MeshLambertMaterial({ color: 0x20d050, emissive: 0x0a4018 }), 'dummy', 1); dumBtn.cd = 0;
+const dumClr = box(TROOM.x + 1.4, .2, TROOM.z - 6.85, TROOM.x + 2.6, .6, TROOM.z - 6.55, new THREE.MeshLambertMaterial({ color: 0xd02020, emissive: 0x400808 }), 'dummyclear', 1); dumClr.cd = 0;
+sign('SPAWN DUMMY', TROOM.x - 2, 1.0, TROOM.z - 6.84, 0, 1.6, .3, '#40ff70');
+sign('CLEAR ALL', TROOM.x + 2, 1.0, TROOM.z - 6.84, 0, 1.6, .3, '#ff4040');
+makePillar(TROOM.x, TROOM.z + 5.6, 'BACK TO BASE', '#40ff70', 'base', .5, 5);
+let dumN = 0;
+function spawnDummy() {
+  if (MM.bots.filter(b => !b.dead).length >= 8) { setMsg('Max 8 dummies — rip some first!', 2); return; }
+  const col = FUR_COLORS[dumN % FUR_COLORS.length], fur = new THREE.MeshLambertMaterial({ color: col });
+  const av = makeMonkey(fur), lh = makeHandMesh(fur), rh = makeHandMesh(fur); scene.add(lh, rh);
+  const pos = new V3(TROOM.x + (Math.random() - .5) * 7, 0, TROOM.z - 3.5 + Math.random() * 3);
+  MM.bots.push({ id: 'botd' + (dumN++), name: 'DUMMY', dummy: true, av, lh, rh, pos, vel: new V3(0, 0, .001), ph: Math.random() * 6, dead: false, deadT: 0, c: TROOM });
+  bleed(new V3(pos.x, .5, pos.z), 0); SFX.button(pos); tone(500, .15, 'sine', .15, 900, pos);
+}
+function pressDummy(c) {
+  if (c.cd > 0 || !MM.test) return; c.cd = .6;
+  if (c.type === 'dummy') { spawnDummy(); setMsg('🐒 DUMMY SPAWNED — rip it apart!', 2); }
+  else { clearBots(); clearGore(); setMsg('🧹 CLEARED', 1.5); }
+}
+function enterTest() {
+  if (MM.active) return;
+  for (const h of hands) dropHeld(h);
+  Object.assign(MM, { active: true, test: true, phase: 'round', inRound: true, iAmMonster: true, map: '', mon: selfId(), rid: 'test', pl: [], dead: false, deadSet: new Set(), win: '', kills: 0, t: 0, cageT: 0 });
+  clearBots(); clearGore();
+  setMonsterLook(myAv, true, net.me.color); for (const h of hands) for (const cl of h.mesh.userData.claws) cl.visible = true;
+  tp(TROOM.x, TROOM.z + 2.5); spawnDummy(); spawnDummy(); SFX.horn();
+  setMsg('🧪 TEST THE MONSTER! Green button = new dummy. Grab + pull to rip!', 7);
 }
 // --- tablica lobby ---
 let lobbyT = 0;
@@ -2250,7 +2290,7 @@ function updateMM(dt) {
   MM.t -= dt;
   for (const c of voteBtns) c.cd -= dt;
   if (MM.cageT > 0) { MM.cageT -= dt; if (MM.cageT <= 0 && MM.map) { setCage(MM.map, false); if (MM.inRound) setMsg(MM.iAmMonster ? '👹 HUNT THEM!' : '👹 THE MONSTER IS LOOSE!', 3); } }
-  if (mmIsHost()) {
+  if (!MM.test && mmIsHost()) {
     if (MM.phase === 'lobby' && MM.t <= 0) startRound();
     else if (MM.phase === 'round') {
       const monGone = MM.mon !== selfId() && !net.peers.has(MM.mon);
@@ -2261,6 +2301,7 @@ function updateMM(dt) {
   }
   if (MM.dead && MM.deathT > 0) { MM.deathT -= dt; flashMat.opacity = Math.max(.3, flashMat.opacity - dt * .2); if (MM.deathT <= 0) { flashMat.opacity = 0; restoreMe(); MM.dead = true; tpLobby(); } }
   else if (flashMat.opacity > 0 && caughtT <= 0) flashMat.opacity = Math.max(0, flashMat.opacity - dt * .8);
+  dumBtn.cd -= dt; dumClr.cd -= dt;
   updateRips(); updateBots(dt); updateGore(dt); drawLobby(dt);
 }
 
@@ -2272,7 +2313,8 @@ function hudLines() {
   const keyHeld = items.some(i => i.kind === 'key' && i.heldBy && !i.gone);
   const l = [`💰 COINS: ${coins}`];
   if (MM.active) {
-    if (MM.phase === 'round') l.push(MM.dead ? '💀 YOU DIED — wait in lobby' : MM.iAmMonster ? `👹 YOU ARE THE MONSTER · ${fmtT(MM.t)}` : `🐒 SURVIVE! · ${fmtT(MM.t)}`);
+    if (MM.test) l.push(`🧪 TEST THE MONSTER · ripped: ${MM.kills}`);
+    else if (MM.phase === 'round') l.push(MM.dead ? '💀 YOU DIED — wait in lobby' : MM.iAmMonster ? `👹 YOU ARE THE MONSTER · ${fmtT(MM.t)}` : `🐒 SURVIVE! · ${fmtT(MM.t)}`);
     else l.push(MM.phase === 'lobby' ? `👹 MONSTER LOBBY · round in ${Math.max(0, Math.ceil(MM.t))}s` : '👹 ROUND OVER');
     l.push(`🌐 ${net.name} · ${net.peers.size + 1} players`); if (msgT > 0) l.push(msgText); return l;
   }
