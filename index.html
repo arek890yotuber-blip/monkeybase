@@ -864,7 +864,7 @@ const MON_CLAW = new THREE.MeshLambertMaterial({ color: 0xe8e0c8 });
 const myFur = new THREE.MeshLambertMaterial({ color: 0x2a63d8 });
 const HQL = new THREE.Quaternion().setFromEuler(new THREE.Euler(-.15, 0, Math.PI / 2)), HQR = new THREE.Quaternion().setFromEuler(new THREE.Euler(-.15, 0, -Math.PI / 2)); // dłonie bokiem jak na kontrolerach
 function makeHandMesh(furMat) {
-  const g = new THREE.Group(), fur = furMat || new THREE.MeshLambertMaterial({ color: 0x3b2a1e }), skin = new THREE.MeshLambertMaterial({ color: 0x2a2a2d }); g.scale.setScalar(1.15);
+  const g = new THREE.Group(), fur = furMat || new THREE.MeshLambertMaterial({ color: 0x3b2a1e }), skin = new THREE.MeshLambertMaterial({ color: 0x2a2a2d }); g.scale.setScalar(1.3);
   const palm = new THREE.Mesh(new THREE.SphereGeometry(.042, 12, 8), skin); palm.scale.set(1.05, .5, 1.2); g.add(palm);
   const back = new THREE.Mesh(new THREE.SphereGeometry(.044, 12, 8), fur); back.scale.set(1.1, .55, 1.25); back.position.y = .01; g.add(back);
   const arm = new THREE.Mesh(new THREE.CapsuleGeometry(.034, .04, 4, 8), fur); arm.rotation.x = Math.PI / 2; arm.position.set(0, .006, .05); g.add(arm);
@@ -1420,7 +1420,7 @@ function updateVR(dt) {
     }
   }
 }
-const BODY_SPHERES = [[0, .1], [-.25, .17]];
+const BODY_SPHERES = [[0, .1], [-.28, .2]];
 function resolveBody(dt) {
   player.grounded = false;
   camera.getWorldPosition(HEAD);
@@ -1735,7 +1735,7 @@ function updateNet(dt) {
       if (o) o.visible = !(o === p.lh ? p.av.lost.l : p.av.lost.r);
     }
     const isMon = MM.active && MM.phase === 'round' && id === MM.mon;
-    if (p.av.monster !== isMon) { setMonsterLook(p.av, isMon, p.color); for (const hm of [p.lh, p.rh]) { hm.scale.setScalar(1.15 * (isMon ? 2 : 1)); for (const c of hm.userData.claws) c.visible = isMon; } }
+    if (p.av.monster !== isMon) { setMonsterLook(p.av, isMon, p.color); for (const hm of [p.lh, p.rh]) { hm.scale.setScalar(1.3 * (isMon ? 2 : 1)); for (const c of hm.userData.claws) c.visible = isMon; } }
     p.av.root.visible = true;
     updateMonkey(p.av, p.hp, p.hq, p.av.lost.l ? null : wristOf(p.lh, _w1), p.av.lost.r ? null : wristOf(p.rh, _w2), dt);
     p.tag.position.set(p.hp.x, p.hp.y + .25 * p.av.scale, p.hp.z); p.tag.visible = !p.av.lost.head;
@@ -1766,14 +1766,14 @@ function updateNet(dt) {
 //  AWATAR MAŁPY – model jak w Gilli (bez nóg, długie ręce, futro)
 // ====================================================================
 const FUR_TEX = canvasTex(128, (g, s) => {
-  g.fillStyle = '#c8c8c8'; g.fillRect(0, 0, s, s);
-  for (let i = 0; i < 1400; i++) { const v = 120 + Math.random() * 135 | 0; g.fillStyle = `rgba(${v},${v},${v},.55)`; g.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 2, 3 + Math.random() * 6); }
+  g.fillStyle = '#b4b4b4'; g.fillRect(0, 0, s, s);
+  for (let i = 0; i < 2200; i++) { const v = 90 + Math.random() * 165 | 0; g.fillStyle = `rgba(${v},${v},${v},.55)`; g.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 2, 3 + Math.random() * 6); }
   for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(40,40,40,${.15 + Math.random() * .2})`; g.beginPath(); g.arc(Math.random() * s, Math.random() * s, 3 + Math.random() * 10, 0, 7); g.fill(); }
 });
 FUR_TEX.wrapS = FUR_TEX.wrapT = THREE.RepeatWrapping;
 myFur.map = FUR_TEX; myFur.needsUpdate = true;
 function furMat(col) { return new THREE.MeshLambertMaterial({ color: col, map: FUR_TEX }); }
-const CREAM = new THREE.MeshLambertMaterial({ color: 0x9a9a9e, map: FUR_TEX }), SKIN_D = new THREE.MeshLambertMaterial({ color: 0x1c1c1e });
+const CREAM = new THREE.MeshLambertMaterial({ color: 0xa6a6aa, map: FUR_TEX, side: THREE.DoubleSide }), SKIN_D = new THREE.MeshLambertMaterial({ color: 0x1c1c1e });
 const EYE_W = new THREE.MeshBasicMaterial({ color: 0xf4f4f4 }), EYE_P = new THREE.MeshBasicMaterial({ color: 0x0a0a0a }), EYE_RED = new THREE.MeshBasicMaterial({ color: 0xffffff });
 const MOUTH = new THREE.MeshBasicMaterial({ color: 0x3a0606 });
 const GORE = new THREE.MeshLambertMaterial({ color: 0x8a0505, emissive: 0x300000 }), BONE = new THREE.MeshLambertMaterial({ color: 0xeee6d0 });
@@ -1787,24 +1787,49 @@ function stump(parent, x, y, z, r, flat = .45) {
   const b = new THREE.Mesh(new THREE.CylinderGeometry(r * .25, r * .3, r * .9, 6), BONE); b.position.y = r * .3; g.add(b);
   g.visible = false; parent.add(g); return g;
 }
+// kształty modelu Gilli (tworzone raz, współdzielone)
+const TORSO_UP = [[.135, -.075], [.14, -.04], [.15, .02], [.162, .075], [.16, .1], [.152, .13], [.13, .155], [.085, .185], [.045, .2], [0, .205]];
+const TORSO_LOW = [[0, -.205], [.07, -.2], [.11, -.18], [.13, -.14], [.137, -.09], [.137, -.06]];
+const lathe = (pts, seg = 28) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+const GEO = {
+  skull: new THREE.SphereGeometry(.115, 24, 18), crest: new THREE.SphereGeometry(.07, 14, 10), brow: new THREE.CapsuleGeometry(.027, .085, 6, 12),
+  ear: new THREE.SphereGeometry(.028, 10, 8),
+  mask: new THREE.SphereGeometry(.119, 28, 18, Math.PI * 1.5 - .95, 1.9, .78, 1.25),
+  muzzle: new THREE.SphereGeometry(.05, 18, 14), nose: new THREE.SphereGeometry(.016, 10, 8), nostril: new THREE.SphereGeometry(.006, 6, 5),
+  mouthLine: new THREE.TorusGeometry(.022, .0035, 4, 12, Math.PI),
+  eyeW: new THREE.SphereGeometry(.026, 16, 12), pupil: new THREE.SphereGeometry(.0145, 12, 10), hl: new THREE.SphereGeometry(.0038, 6, 5), socket: new THREE.SphereGeometry(.031, 12, 10),
+  // tułów: górna część (barki szerokie) i dolna (pas) – profil obracany wokół osi Y
+  torsoUp: lathe(TORSO_UP), torsoLow: lathe(TORSO_LOW),
+  traps: new THREE.SphereGeometry(.11, 16, 12), pec: new THREE.SphereGeometry(.075, 14, 10),
+  // szara płyta na klatce: wycinek walca dopasowany do tułowia (zaokrąglony prostokąt)
+  plate: new THREE.LatheGeometry(TORSO_UP.filter(([r, y]) => y <= .13).map(([r, y]) => new THREE.Vector2(r + .006, y)), 20, Math.PI - .68, 1.36),
+  plateLow: new THREE.LatheGeometry(TORSO_LOW.filter(([r, y]) => y >= -.16).map(([r, y]) => new THREE.Vector2(r + .006, y)), 20, Math.PI - .6, 1.2),
+  unitSph: new THREE.SphereGeometry(1, 14, 10),
+};
 const M_ = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.scale.set(sx, sy, sz); return m; };
 function makeMonkey(fur, self = false) {
   const av = { fur, yaw: 0, lost: { head: 0, l: 0, r: 0, half: 0 }, monster: false, scale: 1, bleedT: 0, self };
   const root = av.root = new THREE.Group(); scene.add(root);
   // GŁOWA
   const head = av.head = new THREE.Group(); root.add(head);
-  head.add(M_(new THREE.SphereGeometry(.12, 18, 14), fur, 0, .02, .015, 1, 1.05, 1.02));
-  const brow = M_(new THREE.CapsuleGeometry(.03, .1, 4, 8), fur, 0, .05, -.088, 1, 1, .8); brow.rotation.z = Math.PI / 2; head.add(brow);
-  for (const sx of [-1, 1]) head.add(M_(new THREE.SphereGeometry(.03, 8, 6), fur, sx * .118, .01, .02, .5, 1, .9));
+  // czaszka (lekko wydłużona do tyłu, płaska z przodu) + futrzany grzebień
+  head.add(M_(GEO.skull, fur, 0, .01, .02, 1, 1.02, 1.08));
+  head.add(M_(GEO.crest, fur, 0, .085, .03, .9, .55, 1));
+  const brow = M_(GEO.brow, fur, 0, .042, -.09, 1, 1, .75); brow.rotation.z = Math.PI / 2; head.add(brow);
+  for (const sx of [-1, 1]) head.add(M_(GEO.ear, fur, sx * .112, .0, .02, .45, .9, .8));
+  // szara maska twarzy (jak w Gilli): kawałek kuli z przodu + pysk
   const face = av.face = new THREE.Group(); head.add(face);
-  face.add(M_(new THREE.SphereGeometry(.088, 16, 12), CREAM, 0, -.012, -.078, 1, 1.08, .55));
-  face.add(M_(new THREE.SphereGeometry(.056, 14, 10), CREAM, 0, -.058, -.108, 1.2, .78, .8));
-  for (const sx of [-1, 1]) face.add(M_(new THREE.SphereGeometry(.008, 6, 5), SKIN_D, sx * .015, -.045, -.152));
-  const mline = M_(new THREE.TorusGeometry(.024, .004, 4, 10, Math.PI), SKIN_D, 0, -.08, -.143); mline.rotation.z = Math.PI; face.add(mline);
+  face.add(M_(GEO.mask, CREAM, 0, .0, .02, 1, 1.02, 1.08));
+  face.add(M_(GEO.muzzle, CREAM, 0, -.052, -.095, 1.22, .82, .78));
+  face.add(M_(GEO.nose, SKIN_D, 0, -.03, -.137, 1.3, .7, .6));
+  for (const sx of [-1, 1]) face.add(M_(GEO.nostril, EYE_P, sx * .012, -.038, -.141));
+  const mline = M_(GEO.mouthLine, SKIN_D, 0, -.076, -.128); mline.rotation.z = Math.PI; face.add(mline);
   av.eyes = []; av.eyeW = [];
   for (const sx of [-1, 1]) {
-    const w = M_(new THREE.SphereGeometry(.024, 12, 10), EYE_W, sx * .038, .012, -.112); head.add(w); av.eyeW.push(w);
-    const p = M_(new THREE.SphereGeometry(.012, 8, 6), EYE_P, sx * .038, .012, -.133); head.add(p); av.eyes.push(p);
+    const w = M_(GEO.eyeW, EYE_W, sx * .037, .014, -.1); head.add(w); av.eyeW.push(w);
+    const p = M_(GEO.pupil, EYE_P, sx * .037, .014, -.124); head.add(p); av.eyes.push(p);
+    const hl = M_(GEO.hl, EYE_W, sx * .037 + .005, .019, -.132); p.add(hl); hl.position.set(.005, .005, -.008);
+    head.add(M_(GEO.socket, SKIN_D, sx * .037, .014, -.093, 1.1, 1.05, .5));
   }
   // paszcza potwora
   const jaw = av.teeth = new THREE.Group(); head.add(jaw);
@@ -1820,18 +1845,18 @@ function makeMonkey(fur, self = false) {
   if (self) head.visible = false;
   // TUŁÓW (bez nóg)
   const torso = av.torso = new THREE.Group(); root.add(torso);
-  torso.add(M_(new THREE.SphereGeometry(.15, 18, 14), fur, 0, 0, 0, 1.45, 1.15, 1));
-  torso.add(M_(new THREE.SphereGeometry(.13, 14, 10), fur, 0, .085, .055, 1.3, .8, 1));
-  for (const sx of [-1, 1]) torso.add(M_(new THREE.SphereGeometry(.11, 14, 10), fur, sx * .16, .08, .01, 1, .9, 1));
-  const plate = av.plate = M_(new RoundedBoxGeometry(.2, .25, .05, 3, .035), CREAM, 0, -.02, -.128); plate.rotation.x = .08; torso.add(plate);
+  torso.add(M_(GEO.torsoUp, fur, 0, 0, 0, 1.18, 1.08, .9));
+  torso.add(M_(GEO.traps, fur, 0, .135, .05, 1.35, .55, .85));
+  const plate = av.plate = M_(GEO.plate, CREAM, 0, 0, 0, 1.19, 1.08, .91); torso.add(plate);
   const lower = av.lower = new THREE.Group(); torso.add(lower);
-  lower.add(M_(new THREE.SphereGeometry(.12, 14, 10), fur, 0, -.15, .0, 1.15, .85, .9));
+  lower.add(M_(GEO.torsoLow, fur, 0, 0, 0, 1.18, 1.08, .9));
+  lower.add(M_(GEO.plateLow, CREAM, 0, 0, 0, 1.19, 1.08, .91));
   av.neckStump = stump(torso, 0, .15, -.01, .06); av.waistStump = stump(torso, 0, -.08, 0, .12, .3);
   av.arms = [-1, 1].map(sx => {
     const up = new THREE.Mesh(SEG, fur), fo = new THREE.Mesh(SEG, fur);
-    const sh = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), fur), el = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), fur);
-    root.add(up, fo, sh, el);
-    return { sx, up, fo, sh, el, S: new V3(), E: new V3(), W: new V3(), st: stump(torso, sx * .19, .07, 0, .05) };
+    const sh = new THREE.Mesh(GEO.unitSph, fur), el = new THREE.Mesh(GEO.unitSph, fur), bi = new THREE.Mesh(GEO.unitSph, fur);
+    root.add(up, fo, sh, el, bi);
+    return { sx, up, fo, sh, el, bi, S: new V3(), E: new V3(), W: new V3(), st: stump(torso, sx * .22, .07, 0, .055) };
   });
   return av;
 }
@@ -1853,8 +1878,9 @@ function solveArm(A, s, cy, sy) {
   else { _sb.divideScalar(d); _sp.addScaledVector(_sb, -_sp.dot(_sb)).normalize(); A.E.copy(A.S).add(A.W).multiplyScalar(.5).addScaledVector(_sp, Math.sqrt(L * L - d * d / 4)); }
 }
 function drawArm(A, s) {
-  seg(A.up, A.S, A.E, .06 * s); seg(A.fo, A.E, A.W, .052 * s);
-  A.sh.position.copy(A.S); A.sh.scale.setScalar(.078 * s); A.el.position.copy(A.E); A.el.scale.setScalar(.056 * s);
+  seg(A.up, A.S, A.E, .062 * s); seg(A.fo, A.E, A.W, .058 * s);
+  A.sh.position.copy(A.S); A.sh.scale.setScalar(.088 * s); A.el.position.copy(A.E); A.el.scale.setScalar(.058 * s);
+  if (A.bi) { A.bi.visible = A.up.visible; A.bi.position.copy(A.S).lerp(A.E, .45); A.bi.quaternion.copy(A.up.quaternion); A.bi.scale.set(.068 * s, .1 * s, .068 * s); }
 }
 function avBleed(av, dt) {
   if (av.bleedT <= 0) return; av.bleedT -= dt;
@@ -1870,13 +1896,13 @@ function updateMonkey(av, hp, hq, lw, rw, dt) {
   if (Math.hypot(_sa.x, _sa.z) > .2) { const y = Math.atan2(-_sa.x, -_sa.z); let d = y - av.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); av.yaw += d * Math.min(1, dt * 8); }
   av.head.position.copy(hp); av.head.quaternion.copy(hq); av.head.scale.setScalar(s * .9);
   if (av.lost.head) av.head.visible = false;
-  av.torso.position.set(hp.x, hp.y - .26 * s, hp.z); av.torso.rotation.set(av.monster ? .25 : .12, av.yaw, 0, 'YXZ'); av.torso.scale.setScalar(s);
+  av.torso.position.set(hp.x, hp.y - .28 * s, hp.z); av.torso.rotation.set(av.monster ? .25 : .12, av.yaw, 0, 'YXZ'); av.torso.scale.setScalar(s);
   const cy = Math.cos(av.yaw), sy = Math.sin(av.yaw);
   for (const A of av.arms) {
     const w = A.sx < 0 ? lw : rw, lost = A.sx < 0 ? av.lost.l : av.lost.r;
     A.sh.visible = !lost; A.st.visible = !!lost;
-    const vis = !lost && !!w; A.up.visible = A.fo.visible = A.el.visible = vis;
-    const lx = A.sx * .22 * s;
+    const vis = !lost && !!w; A.up.visible = A.fo.visible = A.el.visible = vis; if (A.bi) A.bi.visible = vis;
+    const lx = A.sx * .2 * s;
     A.S.set(av.torso.position.x + lx * cy, av.torso.position.y + .08 * s, av.torso.position.z - lx * sy);
     A.sh.position.copy(A.S); A.sh.scale.setScalar(.072 * s);
     if (!vis) continue;
@@ -1934,7 +1960,7 @@ function renderRag(av, rag, lh, rh, dt) {
   for (const [A, si, ei, hi, hm] of [[av.arms[0], 3, 5, 7, lh], [av.arms[1], 4, 6, 8, rh]]) {
     const lost = A.sx < 0 ? av.lost.l : av.lost.r;
     A.S.copy(P[si].p); A.sh.position.copy(A.S); A.sh.scale.setScalar(.072 * s); A.sh.visible = !lost; A.st.visible = !!lost;
-    A.up.visible = A.fo.visible = A.el.visible = !lost; if (hm) hm.visible = !lost;
+    A.up.visible = A.fo.visible = A.el.visible = !lost; if (hm) hm.visible = !lost; if (A.bi) A.bi.visible = !lost;
     if (lost) continue;
     A.E.copy(P[ei].p); A.W.copy(P[hi].p); drawArm(A, s);
     if (hm) { hm.position.copy(P[hi].p); _sv.copy(P[hi].p).sub(P[ei].p).normalize(); hm.quaternion.setFromUnitVectors(_sa.set(0, 0, -1), _sv); }
@@ -2294,7 +2320,7 @@ function leaveMM(toBase) {
 }
 function setPlayerSize(m) {
   PSZ = m; rig.scale.setScalar(PS * m);
-  for (const h of hands) h.mesh.scale.setScalar(1.15 * m);
+  for (const h of hands) h.mesh.scale.setScalar(1.3 * m);
   spawnFix.t = Math.max(spawnFix.t, .5); spawnFix.y = 0;
 }
 function restoreMe() {
@@ -2486,7 +2512,7 @@ function updateRips() {
     if (h.carry) {
       const v = h.carry.v, b = MM.bots.find(x => x.id === v);
       _cv.copy(h.virtual).add(h.carry.off);
-      if (b) { b.carried = true; b.air = false; b.pos.set(_cv.x, _cv.y - .45, _cv.z); b.vel.set(0, 0, 0); }
+      if (b) { b.carried = true; b.air = false; b.pos.set(_cv.x, _cv.y - .5, _cv.z); b.vel.set(0, 0, 0); }
       else if (!net.peers.has(v) || MM.deadSet.has(v)) { dropCarry(h); }
       else if (now - h.carryT > 50) { h.carryT = now; if (MM.sendCarry) try { MM.sendCarry({ v, p: [_cv.x, _cv.y, _cv.z].map(n => Math.round(n * 1000) / 1000) }, v); } catch (e) {} }
     }
@@ -2614,7 +2640,7 @@ function updateBots(dt) {
     const held = b.carried || b.air;
     if (!held && Math.hypot(b.vel.x, b.vel.z) > .1) b.yaw = Math.atan2(-b.vel.x, -b.vel.z); else if (b.yaw === undefined) b.yaw = Math.atan2(-b.vel.x, -b.vel.z);
     const yaw = b.yaw, hop = b.dead || held ? 0 : Math.abs(Math.sin(b.ph)) * .1;
-    const hy = held ? .45 : b.dead ? Math.max(.12, .45 - b.deadT) : .45 + hop;
+    const hy = held ? .5 : b.dead ? Math.max(.12, .5 - b.deadT) : .5 + hop;
     _sh.set(b.pos.x, b.pos.y + hy, b.pos.z); _bq.setFromEuler(_be.set(b.dead && !held ? -.6 : held ? Math.sin(b.ph) * .2 : 0, yaw, 0));
     const cy = Math.cos(yaw), sy = Math.sin(yaw), sw = b.dead ? 0 : Math.sin(b.ph) * .2;
     for (const [hm, sx, ph] of [[b.lh, -1, sw], [b.rh, 1, -sw]]) {
