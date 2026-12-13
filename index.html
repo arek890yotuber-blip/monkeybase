@@ -173,6 +173,7 @@ const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.03, 3
 const rig = new THREE.Group();
 scene.add(rig); rig.add(camera);
 const PS = 0.62; rig.scale.setScalar(PS); // mała małpa jak w Gilli
+let PSZ = 1; // mnożnik rozmiaru gracza (potwór = 2)
 camera.position.set(0, 0.9, 0);
 
 // ====================================================================
@@ -1317,7 +1318,7 @@ function caught(by) {
 const spawnFix = { t: 0, y: 0 };
 function placeRig(x, z, floorY) {
   rig.position.set(x, 0, z); spawnFix.t = 1.5; spawnFix.y = floorY;
-  rig.position.y = floorY + .45 - camera.position.y * rig.scale.y;
+  rig.position.y = floorY + .45 * PSZ - camera.position.y * rig.scale.y;
 }
 function respawn(atFlood) {
   if (atFlood) placeRig(15, -40, 0); else placeRig(SPAWN.x, SPAWN.z, 0);
@@ -1330,7 +1331,7 @@ function respawn(atFlood) {
 // ====================================================================
 const HAND_R = .06, G = 9.8;
 const HEAD = new V3(), BODYC = new V3();
-function bodyCenter(out) { camera.getWorldPosition(out); out.y -= .25; return out; }
+function bodyCenter(out) { camera.getWorldPosition(out); out.y -= .25 * PSZ; return out; }
 function waterPhysics(dt) {
   bodyCenter(BODYC);
   if (inPit(BODYC) && BODYC.y < WATER_Y) { player.vel.y += 15 * dt; player.vel.multiplyScalar(Math.exp(-2.5 * dt)); }
@@ -1350,6 +1351,7 @@ function updateVR(dt) {
   for (const h of hands) {
     if (!h.connected) continue;
     if (h.lostArm) { h.stuck = false; h.mesh.visible = false; continue; }
+    if (MM.active && MM.stunT > 0) { h.stuck = false; h.grip.getWorldPosition(h.virtual); continue; }
     h.grip.getWorldPosition(T1);
     if (h.fresh) { h.prevRaw.copy(T1); h.prevVirtual.copy(T1); h.fresh = false; }
     h.speed = T1.distanceTo(h.prevRaw) / dt; h.prevRaw.copy(T1);
@@ -1363,7 +1365,7 @@ function updateVR(dt) {
         continue;
       }
     }
-    const hit = deepestHit(T1, HAND_R);
+    const hit = deepestHit(T1, HAND_R * (PSZ > 1 ? 1.6 : 1));
     if (hit) {
       const c = hit.col;
       if (c.type === 'glass' && h.speed > 1.6) { breakGlass(c); h.virtual.copy(T1); pulse(h, 1, 80); continue; }
@@ -1422,7 +1424,8 @@ const BODY_SPHERES = [[0, .1], [-.25, .17]];
 function resolveBody(dt) {
   player.grounded = false;
   camera.getWorldPosition(HEAD);
-  for (let pass = 0; pass < 2; pass++) for (const [off, r] of BODY_SPHERES) {
+  for (let pass = 0; pass < 2; pass++) for (const [off0, r0] of BODY_SPHERES) {
+    const off = off0 * PSZ, r = r0 * PSZ;
     T1.set(HEAD.x, HEAD.y + off, HEAD.z);
     for (const c of nearCols(T1, r)) {
       if (!c.active || c.type === 'button' || c.type === 'reader') continue;
@@ -1552,11 +1555,11 @@ function updateWorld(dt, t) {
 // ====================================================================
 const APP_ID = 'monkey-base-vr-alstr-alastorplus';
 const MAX_PLAYERS = 10;
-const FUR_COLORS = [0x2a63d8, 0xd83a2a, 0x2ab84a, 0xe0b020, 0x9a3ad8, 0xff7a20, 0x20c8d0, 0xf060b0, 0x8a5a30, 0xeeeeee];
+const FUR_COLORS = [0x2c2c30, 0x2a63d8, 0xd83a2a, 0x2ab84a, 0xe0b020, 0x9a3ad8, 0xff7a20, 0x20c8d0, 0xf060b0, 0x8a5a30];
 const net = {
   lib: null, room: null, name: 'PUBLIC-1', isPublic: true, pubNum: 1, peers: new Map(), status: 'CONNECTING…',
   sendPose: null, sendInfo: null, micStream: null, code: '', netT: 0,
-  me: { name: 'MONKEY' + (1000 + Math.floor(Math.random() * 9000)), color: FUR_COLORS[Math.floor(Math.random() * FUR_COLORS.length)] },
+  me: { name: 'MONKEY' + (1000 + Math.floor(Math.random() * 9000)), color: 0x2c2c30 },
 };
 try { const n = localStorage.getItem('mbvr_name'), c = localStorage.getItem('mbvr_color'); if (n) net.me.name = n; if (c) net.me.color = +c; } catch (e) {}
 myFur.color.setHex(net.me.color);
@@ -1722,7 +1725,8 @@ function updateNet(dt) {
     const d = p.target; if (!d) continue;
     const first = !p.has; p.has = true;
     if (blocked.has(id)) continue;
-    if (MM.inRound && MM.deadSet.has(id)) { p.av.root.visible = false; p.lh.visible = p.rh.visible = p.tag.visible = false; continue; }
+    if (p.knockT > 0) p.knockT -= dt;
+    if ((MM.inRound && MM.deadSet.has(id)) || p.knockT > 0) { p.av.root.visible = false; p.lh.visible = p.rh.visible = p.tag.visible = false; continue; }
     const parts = [[null, 0], [p.lh, 7], [p.rh, 14]];
     for (const [o, i] of parts) {
       T2.set(d[i], d[i + 1], d[i + 2]); _q.set(d[i + 3], d[i + 4], d[i + 5], d[i + 6]).normalize();
@@ -1731,7 +1735,7 @@ function updateNet(dt) {
       if (o) o.visible = !(o === p.lh ? p.av.lost.l : p.av.lost.r);
     }
     const isMon = MM.active && MM.phase === 'round' && id === MM.mon;
-    if (p.av.monster !== isMon) { setMonsterLook(p.av, isMon, p.color); for (const hm of [p.lh, p.rh]) for (const c of hm.userData.claws) c.visible = isMon; }
+    if (p.av.monster !== isMon) { setMonsterLook(p.av, isMon, p.color); for (const hm of [p.lh, p.rh]) { hm.scale.setScalar(1.15 * (isMon ? 2 : 1)); for (const c of hm.userData.claws) c.visible = isMon; } }
     p.av.root.visible = true;
     updateMonkey(p.av, p.hp, p.hq, p.av.lost.l ? null : wristOf(p.lh, _w1), p.av.lost.r ? null : wristOf(p.rh, _w2), dt);
     p.tag.position.set(p.hp.x, p.hp.y + .25 * p.av.scale, p.hp.z); p.tag.visible = !p.av.lost.head;
@@ -1816,10 +1820,10 @@ function makeMonkey(fur, self = false) {
   if (self) head.visible = false;
   // TUŁÓW (bez nóg)
   const torso = av.torso = new THREE.Group(); root.add(torso);
-  torso.add(M_(new THREE.SphereGeometry(.15, 18, 14), fur, 0, 0, 0, 1.35, 1.12, .95));
+  torso.add(M_(new THREE.SphereGeometry(.15, 18, 14), fur, 0, 0, 0, 1.45, 1.15, 1));
   torso.add(M_(new THREE.SphereGeometry(.13, 14, 10), fur, 0, .085, .055, 1.3, .8, 1));
-  for (const sx of [-1, 1]) torso.add(M_(new THREE.SphereGeometry(.1, 14, 10), fur, sx * .14, .075, .01, 1, .9, 1));
-  const plate = av.plate = M_(new THREE.SphereGeometry(.11, 16, 12), CREAM, 0, -.015, -.115, 1.05, 1.2, .35); torso.add(plate);
+  for (const sx of [-1, 1]) torso.add(M_(new THREE.SphereGeometry(.11, 14, 10), fur, sx * .16, .08, .01, 1, .9, 1));
+  const plate = av.plate = M_(new RoundedBoxGeometry(.2, .25, .05, 3, .035), CREAM, 0, -.02, -.128); plate.rotation.x = .08; torso.add(plate);
   const lower = av.lower = new THREE.Group(); torso.add(lower);
   lower.add(M_(new THREE.SphereGeometry(.12, 14, 10), fur, 0, -.15, .0, 1.15, .85, .9));
   av.neckStump = stump(torso, 0, .15, -.01, .06); av.waistStump = stump(torso, 0, -.08, 0, .12, .3);
@@ -1832,7 +1836,7 @@ function makeMonkey(fur, self = false) {
   return av;
 }
 function setMonsterLook(av, on, baseColor) {
-  av.monster = on; av.scale = on ? 1.3 : 1; av.fur.color.setHex(on ? 0x1d1d20 : baseColor);
+  av.monster = on; av.scale = on ? 2 : 1; av.fur.color.setHex(on ? 0x1d1d20 : baseColor);
   for (const e of av.eyes) e.visible = !on;
   for (const w of av.eyeW) { w.material = on ? EYE_RED : EYE_W; w.scale.setScalar(on ? .8 : 1); }
   av.teeth.visible = on; av.face.visible = !on; av.plate.visible = !on;
@@ -1843,14 +1847,14 @@ function resetLost(av) {
   for (const A of av.arms) A.st.visible = false;
 }
 function solveArm(A, s, cy, sy) {
-  const L = .23 * s; _sb.copy(A.W).sub(A.S); const d = _sb.length();
+  const L = .25 * s; _sb.copy(A.W).sub(A.S); const d = _sb.length();
   _sp.set(A.sx * cy * .8 + sy * .3, -.8, -A.sx * sy * .8 + cy * .3);
   if (d >= 2 * L || d < 1e-4) A.E.copy(A.S).add(A.W).multiplyScalar(.5);
   else { _sb.divideScalar(d); _sp.addScaledVector(_sb, -_sp.dot(_sb)).normalize(); A.E.copy(A.S).add(A.W).multiplyScalar(.5).addScaledVector(_sp, Math.sqrt(L * L - d * d / 4)); }
 }
 function drawArm(A, s) {
-  seg(A.up, A.S, A.E, .055 * s); seg(A.fo, A.E, A.W, .048 * s);
-  A.sh.position.copy(A.S); A.sh.scale.setScalar(.072 * s); A.el.position.copy(A.E); A.el.scale.setScalar(.052 * s);
+  seg(A.up, A.S, A.E, .06 * s); seg(A.fo, A.E, A.W, .052 * s);
+  A.sh.position.copy(A.S); A.sh.scale.setScalar(.078 * s); A.el.position.copy(A.E); A.el.scale.setScalar(.056 * s);
 }
 function avBleed(av, dt) {
   if (av.bleedT <= 0) return; av.bleedT -= dt;
@@ -1864,7 +1868,7 @@ function updateMonkey(av, hp, hq, lw, rw, dt) {
   const s = av.scale;
   _sa.set(0, 0, -1).applyQuaternion(hq);
   if (Math.hypot(_sa.x, _sa.z) > .2) { const y = Math.atan2(-_sa.x, -_sa.z); let d = y - av.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); av.yaw += d * Math.min(1, dt * 8); }
-  av.head.position.copy(hp); av.head.quaternion.copy(hq); av.head.scale.setScalar(s);
+  av.head.position.copy(hp); av.head.quaternion.copy(hq); av.head.scale.setScalar(s * .9);
   if (av.lost.head) av.head.visible = false;
   av.torso.position.set(hp.x, hp.y - .26 * s, hp.z); av.torso.rotation.set(av.monster ? .25 : .12, av.yaw, 0, 'YXZ'); av.torso.scale.setScalar(s);
   const cy = Math.cos(av.yaw), sy = Math.sin(av.yaw);
@@ -1872,7 +1876,7 @@ function updateMonkey(av, hp, hq, lw, rw, dt) {
     const w = A.sx < 0 ? lw : rw, lost = A.sx < 0 ? av.lost.l : av.lost.r;
     A.sh.visible = !lost; A.st.visible = !!lost;
     const vis = !lost && !!w; A.up.visible = A.fo.visible = A.el.visible = vis;
-    const lx = A.sx * .19 * s;
+    const lx = A.sx * .22 * s;
     A.S.set(av.torso.position.x + lx * cy, av.torso.position.y + .08 * s, av.torso.position.z - lx * sy);
     A.sh.position.copy(A.S); A.sh.scale.setScalar(.072 * s);
     if (!vis) continue;
@@ -1926,7 +1930,7 @@ function renderRag(av, rag, lh, rh, dt) {
   _ry.copy(P[1].p).sub(rag.dead.has(2) ? _sv.copy(P[1].p).add(_sa.set(0, -.1, 0)) : P[2].p).normalize();
   _rx.copy(P[4].p).sub(P[3].p).normalize(); _rz.crossVectors(_rx, _ry).normalize(); _rx.crossVectors(_ry, _rz).normalize();
   _rm.makeBasis(_rx, _ry, _rz); av.torso.quaternion.setFromRotationMatrix(_rm); av.torso.position.copy(P[1].p); av.torso.scale.setScalar(s);
-  if (!rag.dead.has(0)) { av.head.position.copy(P[0].p); _ry.copy(P[0].p).sub(P[1].p).normalize(); _rx.crossVectors(_ry, _rz).normalize(); const z2 = _sv.crossVectors(_rx, _ry); _rm.makeBasis(_rx, _ry, z2); av.head.quaternion.setFromRotationMatrix(_rm); av.head.scale.setScalar(s); }
+  if (!rag.dead.has(0)) { av.head.position.copy(P[0].p); _ry.copy(P[0].p).sub(P[1].p).normalize(); _rx.crossVectors(_ry, _rz).normalize(); const z2 = _sv.crossVectors(_rx, _ry); _rm.makeBasis(_rx, _ry, z2); av.head.quaternion.setFromRotationMatrix(_rm); av.head.scale.setScalar(s * .9); }
   for (const [A, si, ei, hi, hm] of [[av.arms[0], 3, 5, 7, lh], [av.arms[1], 4, 6, 8, rh]]) {
     const lost = A.sx < 0 ? av.lost.l : av.lost.r;
     A.S.copy(P[si].p); A.sh.position.copy(A.S); A.sh.scale.setScalar(.072 * s); A.sh.visible = !lost; A.st.visible = !!lost;
@@ -2149,7 +2153,7 @@ const MLOBBY = new V3(300, 0, 0);
 const MAPS = { FOREST: { c: new V3(300, 0, 100), col: '#50ff70' }, FACTORY: { c: new V3(300, 0, 200), col: '#ffb040' }, CAVES: { c: new V3(300, 0, 300), col: '#60a0ff' }, ROOFTOPS: { c: new V3(300, 0, 400), col: '#ff60d0' } };
 const MAP_NAMES = Object.keys(MAPS);
 const MM = { active: false, phase: 'lobby', t: 20, votes: {}, myVote: '', tally: {}, map: '', mon: '', rid: '', pl: [], iAmMonster: false, inRound: false, dead: false, deathT: 0,
-  deadSet: new Set(), win: '', sendMM: null, sendVote: null, sendRip: null, hostT: 0, bots: [], cageT: 0, kills: 0, lastHostMsg: 0, hp: {} };
+  deadSet: new Set(), win: '', sendMM: null, sendVote: null, sendRip: null, hostT: 0, bots: [], cageT: 0, kills: 0, lastHostMsg: 0, hp: {}, stunT: 0 };
 const fmtT = t => { t = Math.max(0, Math.ceil(t)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -2288,7 +2292,13 @@ function leaveMM(toBase) {
   for (const n of MAP_NAMES) setCage(n, false);
   if (toBase) { respawn(false); if (!wasTest) joinLobby('PUBLIC-1', true); setMsg('🏠 BACK IN MONKEY BASE', 3); }
 }
+function setPlayerSize(m) {
+  PSZ = m; rig.scale.setScalar(PS * m);
+  for (const h of hands) h.mesh.scale.setScalar(1.15 * m);
+  spawnFix.t = Math.max(spawnFix.t, .5); spawnFix.y = 0;
+}
 function restoreMe() {
+  if (PSZ !== 1) setPlayerSize(1); MM.stunT = 0;
   setMonsterLook(myAv, false, net.me.color); MM.iAmMonster = false; MM.dead = false; resetLost(myAv);
   for (const h of hands) { h.lostArm = false; h.rip = null; for (const c of h.mesh.userData.claws) c.visible = false; }
 }
@@ -2336,7 +2346,7 @@ function beginRoundLocal() {
   MM.iAmMonster = MM.mon === selfId();
   for (const p of net.peers.values()) resetLost(p.av);
   if (MM.iAmMonster) {
-    setMonsterLook(myAv, true, net.me.color); for (const h of hands) for (const cl of h.mesh.userData.claws) cl.visible = true;
+    setMonsterLook(myAv, true, net.me.color); setPlayerSize(2); for (const h of hands) for (const cl of h.mesh.userData.claws) cl.visible = true;
     tp(c.x, c.z - 16); setCage(MM.map, true); MM.cageT = 6;
     if (!net.peers.size) spawnBots(c);
     setMsg('👹 YOU ARE THE MONSTER! Grab a monkey with one hand, rip parts off with the other!', 8);
@@ -2368,7 +2378,7 @@ function myDeath(part) {
 function victims() {
   const v = [];
   if (!MM.inRound) return v;
-  for (const p of net.peers.values()) if (p.id !== MM.mon && !MM.deadSet.has(p.id) && p.has) v.push({ id: p.id, av: p.av, lh: p.lh, rh: p.rh });
+  for (const p of net.peers.values()) if (p.id !== MM.mon && !MM.deadSet.has(p.id) && p.has && !(p.knockT > 0)) v.push({ id: p.id, av: p.av, lh: p.lh, rh: p.rh });
   for (const b of MM.bots) v.push({ id: b.id, av: b.av, lh: b.lh, rh: b.rh, bot: b });
   return v;
 }
@@ -2389,14 +2399,14 @@ function findVictimPart(p) {
 function findAv(id) {
   if (id === selfId()) return { av: myAv, me: true };
   const b = MM.bots.find(b => b.id === id); if (b) return { av: b.av, bot: b, lh: b.lh, rh: b.rh };
-  const p = net.peers.get(id); if (p) return { av: p.av, lh: p.lh, rh: p.rh, peer: p };
+  const p = net.peers.get(id); if (p) { if (p.knockBot && MM.bots.includes(p.knockBot)) { const kb = p.knockBot; return { av: kb.av, bot: kb, lh: kb.lh, rh: kb.rh, peer: p, knock: true }; } return { av: p.av, lh: p.lh, rh: p.rh, peer: p }; }
   return null;
 }
 function applyRip(v, part, hand) {
   const f = findAv(v); if (!f || f.av.lost[part]) return;
   const av = f.av;
   if (part === 'kill') {
-    const was = MM.deadSet.has(v); if (was) return; MM.deadSet.add(v); if (f.bot) f.bot.dead = true;
+    const was = MM.deadSet.has(v); if (was) return; MM.deadSet.add(v); if (f.bot) { f.bot.dead = true; f.bot.tempRag = false; f.bot.knockT = 0; }
     if (hand) MM.kills++;
     const p0 = av.torso.position.clone(); bleed(p0, 45, 2); SFX.rip(p0);
     if (f.me) myDeath('kill'); else if (f.peer) makeCorpse(f.peer);
@@ -2412,8 +2422,9 @@ function applyRip(v, part, hand) {
     pos = hm ? hm.position.clone() : av.torso.position.clone(); if (hm && !f.me) hm.visible = false;
   }
   addGib(av, part, pos, hand); bleed(pos, 70, 2.6); SFX.rip(pos);
+  if (f.knock) { f.peer.av.lost[part] = 1; if (part === 'half') { f.peer.av.lower.visible = false; f.peer.av.waistStump.visible = true; } if (part === 'head') f.peer.av.neckStump.visible = true; }
   if (part === 'head' || part === 'half') {
-    const was = MM.deadSet.has(v); MM.deadSet.add(v); if (f.bot) f.bot.dead = true;
+    const was = MM.deadSet.has(v); MM.deadSet.add(v); if (f.bot) { f.bot.dead = true; f.bot.tempRag = false; f.bot.knockT = 0; }
     if (hand && !was) MM.kills++;
     if (f.me) myDeath(part); else if (f.peer && !was) makeCorpse(f.peer);
   }
@@ -2424,6 +2435,7 @@ function applyRip(v, part, hand) {
   }
 }
 function doRip(v, part, hand) {
+  const kb = MM.bots.find(b => b.id === v && b.peerId); if (kb) v = kb.peerId;
   if (MM.sendRip && !v.startsWith('bot')) try { MM.sendRip({ v, p: part }); } catch (e) {}
   applyRip(v, part, hand);
 }
@@ -2499,30 +2511,54 @@ function tryHit(h, list, now) {
     if ((h.hitT && h.hitT[vic.id] > now)) continue;
     const s = vic.av.scale;
     let pos = null;
-    if (!vic.av.lost.head && vic.av.head.position.distanceTo(h.virtual) < .17 * s) pos = vic.av.head.position;
-    else if (vic.av.torso.position.distanceTo(h.virtual) < .24 * s) pos = vic.av.torso.position;
+    if (vic.bot && vic.bot.rag) { for (const q of vic.bot.rag.P) if (q.p.distanceTo(h.virtual) < q.r + .08) { pos = q.p; break; } }
+    else if (!vic.av.lost.head && vic.av.head.position.distanceTo(h.virtual) < .17 * s) pos = vic.av.head.position;
+    else if (vic.av.torso.position.distanceTo(h.virtual) < .26 * s) pos = vic.av.torso.position;
     if (!pos) continue;
     h.hitT = h.hitT || {}; h.hitT[vic.id] = now + 350;
-    const dmg = 34; // dokładnie 3 uderzenia zabijają
-    _cv.copy(h.vel).normalize(); bleed(pos, 12 + (dmg / 3 | 0), 1.8, _cv); SFX.impact('flesh', pos, 1.6); tone(70, .18, 'sine', .6, 35, pos); pulse(h, 1, 70); makeNoise(pos, 8);
-    if (vic.bot && vic.bot.rag) { for (const q of vic.bot.rag.P) if (q.p.distanceTo(pos) < .45) q.o.addScaledVector(h.vel, -.014); return; }
-    MM.hp[vic.id] = (MM.hp[vic.id] ?? 100) - dmg;
-    if (vic.bot) { const b = vic.bot; b.air = true; b.carried = false; b.vel.copy(h.vel).multiplyScalar(.6); b.vel.y = Math.max(b.vel.y, 1.8); if (b.pos.y < .01) b.pos.y = .01; }
-    else if (MM.sendHit) try { MM.sendHit({ v: vic.id, k: [h.vel.x * .5, Math.max(1.5, h.vel.y * .5), h.vel.z * .5].map(n => Math.round(n * 100) / 100) }, vic.id); } catch (e) {}
-    setMsg(MM.hp[vic.id] <= 0 ? '💀 KILLED! (3/3)' : `💥 HIT ${Math.round((100 - MM.hp[vic.id]) / 34)}/3`, 1.2);
-    if (MM.hp[vic.id] <= 0) doRip(vic.id, 'kill', h);
+    pos = pos.clone(); _cv.copy(h.vel).normalize(); bleed(pos, 24, 1.8, _cv); SFX.impact('flesh', pos, 1.6); tone(70, .18, 'sine', .6, 35, pos); pulse(h, 1, 70); makeNoise(pos, 8);
+    const b = vic.bot, vid = b && b.peerId ? b.peerId : vic.id;
+    if (b && b.dead) { for (const q of b.rag.P) if (q.p.distanceTo(pos) < .45 * s) q.o.addScaledVector(h.vel, -.014); return; }
+    MM.hp[vid] = (MM.hp[vid] ?? 100) - 34; // dokładnie 3 uderzenia zabijają
+    const k = _sb.copy(h.vel).multiplyScalar(.6); k.y = Math.max(k.y, 1.8); if (k.length() > 7) k.setLength(7);
+    setMsg(MM.hp[vid] <= 0 ? '💀 KILLED! (3/3)' : `💥 KNOCKED DOWN! HIT ${Math.round((100 - MM.hp[vid]) / 34)}/3`, 1.4);
+    if (MM.hp[vid] <= 0) { doRip(vid, 'kill', h); if (b && !b.peerId) knockBot(b, k); return; }
+    if (b && !b.peerId) knockBot(b, k);
+    else { knockPeer(vid, k); if (MM.sendHit) try { MM.sendHit({ v: vid, k: [k.x, k.y, k.z].map(n => Math.round(n * 100) / 100) }); } catch (e) {} }
     return;
   }
 }
+// bot / dummy: ragdoll na 3 sekundy, potem wstaje
+function knockBot(b, k) {
+  if (!b.rag) { b.rag = makeRag(b.av, b.lh, b.rh, k); b.tempRag = true; }
+  else for (const q of b.rag.P) q.o.addScaledVector(k, -1 / 60);
+  if (!b.dead) b.knockT = 3;
+}
+// inny gracz: wszyscy widzą jego ragdoll przez 3 s
+function knockPeer(id, k) {
+  const p = net.peers.get(id); if (!p || MM.deadSet.has(id)) return;
+  if (p.knockBot && MM.bots.includes(p.knockBot)) { for (const q of p.knockBot.rag.P) q.o.addScaledVector(k, -1 / 60); }
+  else { p.knockBot = makeCorpse(p, true, k); }
+  p.knockT = 3; p.knockBot.knockT = 3;
+}
+function standUp(b) {
+  for (const h of hands) if (h.pin && h.pin.b === b) { h.pin = null; }
+  const c = b.rag.P[1].p; b.rag = null; b.tempRag = false; b.knockT = 0;
+  if (b.peerId) { const i = MM.bots.indexOf(b); if (i >= 0) MM.bots.splice(i, 1); scene.remove(b.av.root, b.lh, b.rh); const p = net.peers.get(b.peerId); if (p) { p.knockT = 0; p.knockBot = null; } return; }
+  b.pos.set(c.x, 0, c.z); b.vel.set(0, 0, .001); b.air = false; SFX.impact('flesh', c, .5);
+}
 function onHit(d, from) {
-  if (!d || d.v !== selfId() || !MM.active || !MM.inRound || MM.dead || from !== MM.mon || !Array.isArray(d.k)) return;
+  if (!d || !MM.active || !MM.inRound || from !== MM.mon || !Array.isArray(d.k) || typeof d.v !== 'string') return;
   _cv.set(+d.k[0] || 0, +d.k[1] || 0, +d.k[2] || 0); if (_cv.length() > 7) _cv.setLength(7);
-  MM.carry = null; player.vel.add(_cv); flashMat.opacity = Math.max(flashMat.opacity, .45);
-  camera.getWorldPosition(_sa); SFX.impact('flesh', _sa, 1.4); bleed(_sa.addScaledVector(UPV, -.3), 15, 1.5); setMsg('💥 THE MONSTER HIT YOU!', 1.5);
+  if (d.v !== selfId()) { knockPeer(d.v, _cv.clone()); return; }
+  if (MM.dead) return;
+  MM.carry = null; MM.stunT = 3; player.vel.add(_cv); flashMat.opacity = Math.max(flashMat.opacity, .55);
+  camera.getWorldPosition(_sa); SFX.impact('flesh', _sa, 1.4); bleed(_sa.addScaledVector(UPV, -.3), 15, 1.5); setMsg('💥 KNOCKED DOWN! You get up in 3 seconds...', 3);
 }
 // ---- trup gracza (ragdoll) ----
-function makeCorpse(p) {
-  if (p.corpse && MM.bots.includes(p.corpse)) return;
+function makeCorpse(p, temp = false, k = null) {
+  if (!temp && p.knockBot && MM.bots.includes(p.knockBot)) { const kb = p.knockBot; kb.tempRag = false; kb.knockT = 0; kb.dead = true; kb.id = 'botc-' + p.id; p.corpse = kb; p.knockBot = null; return kb; }
+  if (!temp && p.corpse && MM.bots.includes(p.corpse)) return p.corpse;
   const fur = furMat(p.color), av = makeMonkey(fur);
   if (p.av.monster) setMonsterLook(av, true, p.color); else av.scale = p.av.scale;
   const ck = (p.av.cosKey || '|').split('|'); setCosmetics(av, ck[0], ck[1]);
@@ -2531,10 +2567,12 @@ function makeCorpse(p) {
   for (let k = 0; k < 2; k++) { av.arms[k].S.copy(p.av.arms[k].S); av.arms[k].E.copy(p.av.arms[k].E.lengthSq() ? p.av.arms[k].E : p.av.arms[k].S); }
   av.lost = { ...p.av.lost }; av.head.visible = !av.lost.head; av.neckStump.visible = !!av.lost.head; av.lower.visible = !av.lost.half; av.waistStump.visible = !!av.lost.half; av.bleedT = 8;
   const lh = makeHandMesh(fur), rh = makeHandMesh(fur); lh.position.copy(p.lh.position); rh.position.copy(p.rh.position); scene.add(lh, rh);
-  const b = { id: 'botc-' + p.id, name: p.name, corpse: true, dummy: true, av, lh, rh, pos: p.hp.clone(), vel: new V3(), ph: 0, dead: true, deadT: 0, c: MAPS[MM.map] ? MAPS[MM.map].c : TROOM };
-  b.rag = makeRag(av, lh, rh, null); for (const [part, v] of Object.entries(av.lost)) if (v) ragKill(b.rag, part);
-  MM.bots.push(b); p.corpse = b;
+  if (p.av.monster) for (const hm of [lh, rh]) hm.scale.setScalar(2.3);
+  const b = { id: (temp ? 'botk-' : 'botc-') + p.id, peerId: temp ? p.id : null, name: p.name, corpse: !temp, dummy: true, av, lh, rh, pos: p.hp.clone(), vel: new V3(), ph: 0, dead: !temp, deadT: 0, c: MAPS[MM.map] ? MAPS[MM.map].c : TROOM, tempRag: temp, knockT: temp ? 3 : 0 };
+  b.rag = makeRag(av, lh, rh, k); for (const [part, v] of Object.entries(av.lost)) if (v) ragKill(b.rag, part);
+  MM.bots.push(b); if (!temp) p.corpse = b;
   for (const h of hands) if (h.carry && h.carry.v === p.id) { const i = nearestRagPt(b.rag, h.virtual); h.carry = null; b.rag.P[i].pin = h.virtual; h.pin = { b, i }; }
+  return b;
 }
 // --- boty (gdy grasz sam) ---
 function spawnBots(c) {
@@ -2555,7 +2593,7 @@ function updateBots(dt) {
       for (const [part, v] of Object.entries(b.av.lost)) if (v) ragKill(b.rag, part);
       for (const h of hands) if (h.carry && h.carry.v === b.id) { const i = nearestRagPt(b.rag, h.virtual); h.carry = null; b.rag.P[i].pin = h.virtual; h.pin = { b, i }; }
     }
-    if (b.rag) { stepRag(b.rag, Math.min(dt, 1 / 45)); renderRag(b.av, b.rag, b.lh, b.rh, dt); continue; }
+    if (b.rag) { stepRag(b.rag, Math.min(dt, 1 / 45)); renderRag(b.av, b.rag, b.lh, b.rh, dt); if (b.tempRag && !b.dead) { b.knockT -= dt; if (b.knockT <= 0) standUp(b); } continue; }
     const lim = b.dummy ? 6.3 : 18.5;
     if (b.carried) b.ph += dt * 7;
     else if (b.air) {
@@ -2620,7 +2658,7 @@ function enterTest() {
   for (const h of hands) dropHeld(h);
   Object.assign(MM, { active: true, test: true, phase: 'round', inRound: true, iAmMonster: true, map: '', mon: selfId(), rid: 'test', pl: [], dead: false, deadSet: new Set(), win: '', kills: 0, t: 0, cageT: 0, hp: {} });
   clearBots(); clearGore();
-  setMonsterLook(myAv, true, net.me.color); for (const h of hands) for (const cl of h.mesh.userData.claws) cl.visible = true;
+  setMonsterLook(myAv, true, net.me.color); setPlayerSize(2); for (const h of hands) for (const cl of h.mesh.userData.claws) cl.visible = true;
   tp(TROOM.x, TROOM.z + 2.5); spawnDummy(); spawnDummy(); SFX.horn();
   setMsg('🧪 TEST THE MONSTER! Grab a dummy with one hand, rip its head/arms/body with the other!', 7);
 }
@@ -2665,6 +2703,7 @@ function updateMM(dt) {
   if (MM.dead && MM.deathT > 0) { MM.deathT -= dt; flashMat.opacity = Math.max(.3, flashMat.opacity - dt * .2); if (MM.deathT <= 0) { flashMat.opacity = 0; restoreMe(); MM.dead = true; tpLobby(); } }
   else if (flashMat.opacity > 0 && caughtT <= 0) flashMat.opacity = Math.max(0, flashMat.opacity - dt * .8);
   dumBtn.cd -= dt; dumClr.cd -= dt;
+  if (MM.stunT > 0) { MM.stunT -= dt; if (MM.stunT <= 0) setMsg('🐒 BACK ON YOUR FEET!', 1.5); }
   updateRips(); updateBots(dt); updateGore(dt); drawLobby(dt);
 }
 
@@ -2818,7 +2857,7 @@ function gameFrame() {
     }
   } else {
     if (spawnFix.t > 0) {
-      spawnFix.t -= dt; rig.position.y = spawnFix.y + .45 - camera.position.y * rig.scale.y;
+      spawnFix.t -= dt; rig.position.y = spawnFix.y + .45 * PSZ - camera.position.y * rig.scale.y;
       player.vel.set(0, 0, 0); player.hist.length = 0; player.wasTouching = false; for (const h of hands) h.stuck = false;
     }
     updateVR(dt);
